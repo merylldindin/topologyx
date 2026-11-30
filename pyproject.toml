@@ -15,7 +15,7 @@ classifiers = [
 ]
 dependencies = [
     "gudhi==3.13.0",
-    "jax==0.12.0.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "jax==0.12.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "keras==3.15.1",
     "matplotlib==3.11.2",
     "numpy==2.5.5",
@@ -31,12 +31,12 @@ Repository = "https://github.com/merylldindin/topologyx"
 
 [dependency-groups]
 dev = [
-    "commitizen==4.19.3",
+    "commitizen==4.19.4",
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "ruff==0.17.5",
-    "ty==0.0.104",
+    "ruff==0.17.6",
+    "ty==0.0.108",
     "marimo==0.25.2",
 ]
 
