@@ -31,13 +31,13 @@ Repository = "https://github.com/merylldindin/topologyx"
 
 [dependency-groups]
 dev = [
-    "commitizen==4.19.4",
+    "commitizen==4.20.1",
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
-    "ty==0.0.108",
-    "marimo==0.25.2",
+    "ty==0.0.114",
+    "marimo==0.26.0",
 ]
 
 [build-system]
