@@ -16,7 +16,7 @@ classifiers = [
 dependencies = [
     "gudhi==3.13.0",
     "jax==0.12.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
-    "keras==3.15.1",
+    "keras==3.16.0",
     "matplotlib==3.11.2",
     "numpy==2.5.5",
     "scikit-learn==1.9.1",
@@ -36,8 +36,8 @@ dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
-    "ty==0.0.114",
-    "marimo==0.26.0",
+    "ty==0.0.115",
+    "marimo==0.26.1",
 ]
 
 [build-system]
