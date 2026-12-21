@@ -19,7 +19,7 @@ dependencies = [
     "keras==3.16.0",
     "matplotlib==3.11.2",
     "numpy==2.5.5",
-    "scikit-learn==1.9.1",
+    "scikit-learn==1.10.0",
 ]
 
 [project.scripts]
@@ -35,7 +35,7 @@ dev = [
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "ty==0.0.115",
     "marimo==0.26.1",
 ]
