@@ -68,3 +68,13 @@ def test_deepcopy_supports_objects_holding_trees() -> None:
 
     for holder in (Filtration(cloud), Levels(cloud[:, 0]), TomatoClustering(cloud)):
         assert vars(deepcopy(holder)).keys() == vars(holder).keys()
+
+
+def test_pickles_preserve_the_assigned_dimension() -> None:
+    cloud = np.random.default_rng(0).normal(size=(40, 2))
+    tree = Filtration(cloud, use_alpha=False).apply_sublevel_filtration()
+
+    clone = pickle.loads(pickle.dumps(tree))
+
+    assert len(tree.persistence_intervals_in_dimension(1)) > 0
+    assert clone.persistence() == tree.persistence()

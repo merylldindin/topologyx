@@ -5,7 +5,11 @@ import pytest
 from gudhi.representations import BettiCurve
 
 from topologyx.filtrations import Filtration, FiltrationType, Levels
-from topologyx.filtrations.utils import build_betti_curve, build_persistence_image
+from topologyx.filtrations.utils import (
+    build_betti_curve,
+    build_persistence_image,
+    build_persistence_landscape,
+)
 
 HEXAGON = np.array([[0, 0], [10, 0], [0, 10], [10, 10], [5, 14], [14, 5]])
 
@@ -347,3 +351,28 @@ def test_persistence_image_places_births_right_and_lifetimes_up() -> None:
 def test_persistence_image_rejects_nonpositive_variance() -> None:
     with pytest.raises(ValueError, match="variance"):
         build_persistence_image(np.array([[0.0, 1.0]]), None, None, (4, 4), 0)
+
+
+def test_persistence_image_accepts_array_bounds_and_caps_weights() -> None:
+    diagram = np.array([[1.0, 4.0]])
+    births, lifetimes = (0.0, 2.0), (0.0, 2.0)
+    arrays: list[Any] = [np.array(births), np.array(lifetimes)]
+
+    image = build_persistence_image(diagram, births, lifetimes, (4, 4), 2.0)
+    capped = build_persistence_image(diagram, births, (0.0, 3.0), (6, 4), 2.0)
+
+    np.testing.assert_allclose(image, capped[2:])
+    np.testing.assert_array_equal(
+        image,
+        build_persistence_image(diagram, arrays[0], arrays[1], (4, 4), 2.0),
+    )
+
+
+def test_persistence_landscapes_order_tents_and_keep_infinite_intervals() -> None:
+    diagram = np.array([[0.0, np.inf], [1.0, 5.0], [2.0, 4.0]])
+    grid = np.linspace(0, 6, 13)
+    tents = np.clip(np.minimum(grid - diagram[:, :1], diagram[:, 1:] - grid), 0, None)
+
+    landscapes = build_persistence_landscape(diagram, 0, 6, 3, 13)
+
+    np.testing.assert_allclose(landscapes, np.sort(tents, axis=0)[::-1])

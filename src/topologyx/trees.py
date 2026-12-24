@@ -26,6 +26,11 @@ class OwnedSimplexTree(gudhi.SimplexTree):
     def __deepcopy__(self, _: dict[int, Any] | None = None) -> "OwnedSimplexTree":
         return self.copy()
 
-    def __setstate__(self, state: Any) -> None:
-        super().__setstate__(state)
+    def __getstate__(self) -> tuple[Any, int]:
+        return super().__getstate__(), self.upper_bound_dimension()
+
+    def __setstate__(self, state: tuple[Any, int]) -> None:
+        tree_state, dimension = state
+        super().__setstate__(tree_state)
+        self.set_dimension(dimension)
         self._pers = None

@@ -55,7 +55,7 @@ def build_persistence_landscape(
     n_landscapes: int = 5,
     n_points: int = 100,
 ) -> np.ndarray:
-    intervals = _read_finite_intervals(persistence)
+    intervals = _read_intervals(persistence)
     support = np.zeros((n_landscapes, n_points))
     grid = _build_grid(intervals, minimum, maximum, n_points)
 
@@ -116,12 +116,14 @@ def build_persistence_image(
     full_weight = lifetimes.max() if y_extremas is None else y_extremas[1]
     weights = np.clip(lifetimes / full_weight, 0, 1) if full_weight > 0 else 0
 
-    columns = _integrate_gaussians(
-        births, x_extremas or _pad_bounds(births, deviation), width, deviation
-    )
-    rows = _integrate_gaussians(
-        lifetimes, y_extremas or _pad_bounds(lifetimes, deviation), height, deviation
-    )
+    if x_extremas is None:
+        x_extremas = _pad_bounds(births, deviation)
+
+    if y_extremas is None:
+        y_extremas = _pad_bounds(lifetimes, deviation)
+
+    columns = _integrate_gaussians(births, x_extremas, width, deviation)
+    rows = _integrate_gaussians(lifetimes, y_extremas, height, deviation)
 
     return ((rows.T * weights) @ columns)[::-1]
 

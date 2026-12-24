@@ -331,3 +331,27 @@ def test_coincident_rows_stay_connected() -> None:
     labels = TomatoClustering(points).fit_predict(n_clusters=1)
 
     assert len(set(labels)) == 1
+
+
+def test_define_clusters_applies_tau_to_array_densities() -> None:
+    tomato = TomatoClustering(np.random.default_rng(56).normal(size=(100, 2)))
+    vertexes = np.argsort(-tomato.density, kind="stable")
+    densities = {vertex: tomato.density[[vertex]] for vertex in vertexes.tolist()}
+
+    for tau, n_clusters in ((0.01, 2), (100.0, 1)):
+        union_find = tomato.define_clusters(vertexes, densities, 6, tau=tau)
+        assert len(set(union_find.pointers.values())) == n_clusters
+
+
+def test_fit_predict_reuses_the_estimated_neighbors() -> None:
+    tomato = TomatoClustering(np.random.default_rng(0).random(size=(150, 2)))
+    six_neighbors = tomato.fit_predict(tau=0.01)
+
+    tomato.estimate_clusters(n_neighbors=25)
+    labels = tomato.fit_predict(tau=0.01)
+
+    assert tomato.fitted_neighbors == 25
+    assert len(set(labels)) < len(set(six_neighbors))
+    np.testing.assert_array_equal(
+        tomato.fit_predict(tau=0.01, n_neighbors=6), six_neighbors
+    )

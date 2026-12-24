@@ -130,7 +130,10 @@ class TomatoClustering:
     ) -> UnionFind:
         return merge_peaks(
             vertexes.tolist(),
-            n_simplexes,
+            {
+                vertex: np.asarray(density).item()
+                for vertex, density in n_simplexes.items()
+            },
             self._list_neighbors(n_neighbors),
             lambda _, prominence: prominence < tau,
         ).union_find
