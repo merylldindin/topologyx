@@ -11,20 +11,27 @@ def functionize(vector: np.ndarray, descriptor: tuple[float, float]) -> np.ndarr
     )(vector)
 
 
+def _find_finite_bounds(persistence: Any) -> tuple[float, float]:
+    values = np.asarray(persistence, dtype=float)
+    finite_values = values[np.isfinite(values)]
+
+    if finite_values.size == 0:
+        return 0.0, 0.0
+
+    return float(finite_values.min()), float(finite_values.max())
+
+
 def build_betti_curve(
     persistence: Any,
     minimum: float | None = None,
     maximum: float | None = None,
     n_points: int = 100,
 ) -> np.ndarray:
-    if len(persistence) == 0:
-        return np.zeros(n_points)
-
     if minimum is None:
-        minimum = np.min(persistence)
+        minimum = _find_finite_bounds(persistence)[0]
 
     if maximum is None:
-        maximum = np.max(persistence)
+        maximum = _find_finite_bounds(persistence)[1]
 
     linspace = np.linspace(minimum, maximum, num=n_points)
 
@@ -40,14 +47,11 @@ def build_persistence_landscape(
     n_landscapes: int = 5,
     n_points: int = 100,
 ) -> np.ndarray:
-    if len(persistence) == 0:
-        return np.zeros((n_landscapes, n_points))
-
     if minimum is None:
-        minimum = np.min(persistence)
+        minimum = _find_finite_bounds(persistence)[0]
 
     if maximum is None:
-        maximum = np.max(persistence)
+        maximum = _find_finite_bounds(persistence)[1]
 
     support = np.zeros((n_landscapes, n_points))
     linspace = np.linspace(minimum, maximum, num=n_points)

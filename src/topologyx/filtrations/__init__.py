@@ -34,7 +34,17 @@ def _collect_finite_intervals(
 ) -> np.ndarray:
     return np.asarray(
         [[birth, death] for _, (birth, death) in persistence if death < np.inf]
-    )
+    ).reshape(-1, 2)
+
+
+def _sample_segment(p: np.ndarray, q: np.ndarray, n_divisions: int) -> np.ndarray:
+    if n_divisions < 1:
+        raise ValueError("n_divisions must be at least 1")
+
+    start, end = np.asarray(p, dtype=float), np.asarray(q, dtype=float)
+    step = (end - start) / float(n_divisions)
+
+    return np.vstack([start + np.arange(n_divisions)[:, None] * step, end])
 
 
 class FiltrationType(Enum):
@@ -124,17 +134,7 @@ class Filtration:
         n_divisions: int,
         n_neighbors: int,
     ) -> float:
-        if n_divisions < 1:
-            raise ValueError("n_divisions must be at least 1")
-
-        p, q = np.asarray(p, dtype=float), np.asarray(q, dtype=float)
-        step = (q - p) / float(n_divisions)
-        points = np.zeros((n_divisions + 1, len(p)))
-
-        for i in range(n_divisions):
-            points[i, :] = p + i * step
-
-        points[n_divisions, :] = q
+        points = _sample_segment(p, q, n_divisions)
 
         return max(self.get_density_estimate(points, n_neighbors))
 
@@ -146,27 +146,29 @@ class Filtration:
         n_divisions: int,
         n_neighbors: int,
     ) -> float:
-        segment_maximum = max(
-            self.compute_segment_maximum_density(start, end, n_divisions, n_neighbors)
-            for start, end in ((p, q), (p, r), (q, r))
-        )
         interior_weights = [
             (alpha, beta, n_divisions - alpha - beta)
             for alpha in range(1, n_divisions - 1)
             for beta in range(1, n_divisions - alpha)
         ]
-
-        if not interior_weights:
-            return segment_maximum
-
         corners = np.asarray([p, q, r], dtype=float)
-        points = np.asarray(interior_weights) @ corners / float(n_divisions)
+        points = np.concatenate(
+            [
+                _sample_segment(p, q, n_divisions),
+                _sample_segment(p, r, n_divisions),
+                _sample_segment(q, r, n_divisions),
+                np.reshape(interior_weights, (-1, 3)) @ corners / float(n_divisions),
+            ]
+        )
 
-        return max(segment_maximum, *self.get_density_estimate(points, n_neighbors))
+        return max(self.get_density_estimate(points, n_neighbors))
 
     def apply_dtm_filtration(
         self, n_neighbors: int = 5, n_divisions: int = 5
     ) -> SimplexTreeProtocol:
+        if n_divisions < 1:
+            raise ValueError("n_divisions must be at least 1")
+
         simplex = gudhi.SimplexTree()
         vertexes = self.get_vertexes(n_neighbors)
 
@@ -227,7 +229,7 @@ class Filtration:
                 )
                 if interval[1] < np.inf
             ]
-        )
+        ).reshape(-1, 2)
 
     def betti_curve(
         self,
@@ -277,7 +279,7 @@ class Levels:
     def __init__(self, serie: np.ndarray) -> None:
         self.upper_simplex = gudhi.SimplexTree()
         self.lower_simplex = gudhi.SimplexTree()
-        serie = np.asarray(serie, dtype=float).reshape(len(serie))
+        serie = np.ma.asarray(serie, dtype=float).filled(np.nan).reshape(len(serie))
 
         if np.isnan(serie).any():
             raise ValueError("Input contains NaN")

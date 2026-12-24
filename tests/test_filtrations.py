@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from topologyx.filtrations import Filtration, FiltrationType, Levels
+from topologyx.filtrations.utils import build_betti_curve
 
 HEXAGON = np.array([[0, 0], [10, 0], [0, 10], [10, 10], [5, 14], [14, 5]])
 
@@ -47,14 +48,15 @@ def test_dtm_triangle_samples_its_centroid() -> None:
     assert values[(0, 1, 2)] == pytest.approx(np.sqrt(13))
 
 
-def test_dtm_diagram_has_no_rounding_intervals(point_cloud: np.ndarray) -> None:
-    filtration = Filtration(point_cloud + 1000)
+@pytest.mark.parametrize(("seed", "offset"), [(0, 1000), (2, 0), (3, 0), (4, 0)])
+def test_dtm_diagram_has_no_rounding_intervals(seed: int, offset: int) -> None:
+    cloud = np.random.default_rng(seed).normal(size=(40, 2))
+    filtration = Filtration(cloud + offset)
 
     filtration.build_persistence_diagram(FiltrationType.DTM, dimension=1)
 
     lifetimes = filtration.diagram[:, 1] - filtration.diagram[:, 0]
-    assert len(lifetimes) > 0
-    assert lifetimes.min() > 1e-6
+    assert np.all(lifetimes > 1e-6)
 
 
 @pytest.mark.parametrize(
@@ -73,8 +75,9 @@ def test_dtm_filtration_is_independent_of_input_type(dtype: str, offset: int) ->
 def test_dtm_filtration_rejects_nonpositive_parameters(
     point_cloud: np.ndarray, n_neighbors: int, n_divisions: int
 ) -> None:
-    with pytest.raises(ValueError, match="must be at least 1"):
-        Filtration(point_cloud).apply_dtm_filtration(n_neighbors, n_divisions)
+    for cloud in (point_cloud, point_cloud * 1000):
+        with pytest.raises(ValueError, match="must be at least 1"):
+            Filtration(cloud).apply_dtm_filtration(n_neighbors, n_divisions)
 
 
 @pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "uint8"])
@@ -151,9 +154,41 @@ def test_levels_accept_a_single_column_and_unsigned_integers(
     np.testing.assert_allclose(lower, [[-2, -1]])
 
 
-def test_levels_reject_missing_values() -> None:
+@pytest.mark.parametrize(
+    "serie",
+    [
+        np.array([0.0, np.nan, 1.0]),
+        np.ma.array([0.0, 99.0, 1.0], mask=[False, True, False]),
+    ],
+)
+def test_levels_reject_missing_values(serie: np.ndarray) -> None:
     with pytest.raises(ValueError, match="NaN"):
-        Levels(np.array([0.0, np.nan, 1.0]))
+        Levels(serie)
+
+
+def test_levels_descriptors_keep_finite_features_beside_infinite_ones() -> None:
+    levels = Levels(np.array([0, 2, 1, 3, 0, np.inf, 0, np.inf]))
+
+    _, lower_curve = levels.betti_curves(n_points=5)
+    _, lower_landscapes = levels.persistence_landscapes(n_points=5)
+
+    np.testing.assert_array_equal(lower_curve, [1, 2, 3, 2, 0])
+    assert np.isfinite(lower_landscapes).all()
+    assert lower_landscapes.any()
+
+
+def test_descriptors_accept_iterators_with_explicit_bounds() -> None:
+    curve = build_betti_curve(iter([(1.0, 3.0)]), minimum=1, maximum=3, n_points=3)
+    np.testing.assert_array_equal(curve, [0, 1, 0])
+
+
+def test_empty_diagrams_keep_birth_and_death_columns() -> None:
+    filtration = Filtration(np.arange(5.0)[:, None], use_alpha=False)
+    filtration.build_persistence_diagram()
+    upper, lower = Levels(np.arange(5.0)).build_persistence_diagram()
+
+    for diagram in (filtration.diagram, upper, lower):
+        assert diagram.shape == (0, 2)
 
 
 def test_empty_diagram_gives_zero_descriptors() -> None:
