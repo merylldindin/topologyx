@@ -1,0 +1,21 @@
+src/topologyx/filtrations/utils.py
+  s_18ff505ae5e85b::t_fae60a83cf0d8e 36,87,107-108
+tests/test_filtrations.py
+  s_18ff505ae5e85b::t_04d255f57af250 403-415
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fae82a7d49666de770d047edb1190ded2999d6fd",
+  "prompts": {},
+  "sessions": {
+    "s_18ff505ae5e85b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "230b4dac-7b29-4e9a-b1f0-3083597882bc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Meryll Dindin <merylldin@gmail.com>"
+    }
+  }
+}
