@@ -1,15 +1,19 @@
+import warnings
+from collections.abc import Mapping
 from enum import Enum
+from operator import index as require_integer
 from typing import Any
 
-import gudhi
 import numpy as np
 from scipy.stats import gaussian_kde as kde
 from sklearn.datasets import make_blobs, make_circles, make_moons
 from sklearn.decomposition import PCA
 from sklearn.neighbors import KDTree
 
+from topologyx.clustering.hierarchy import PeakHierarchy, merge_peaks
 from topologyx.clustering.unionfind import UnionFind
 from topologyx.clustering.utils import plot_clusters, plot_density, plot_persistence
+from topologyx.trees import OwnedSimplexTree
 
 
 class ClusterStructure(Enum):
@@ -81,24 +85,18 @@ class TomatoClustering:
         return vector_density
 
     def estimate_clusters(self, n_neighbors: int = 6, visualize: bool = False) -> None:
-        vector_density = self.estimate_density(visualize=visualize)
-
-        self.simplex = gudhi.SimplexTree()
+        self.density = self.estimate_density(visualize=visualize)
         self.kd_tree = KDTree(self.x, metric="euclidean")
+        self.n_neighbors = n_neighbors
+        self.simplex = OwnedSimplexTree()
 
-        for index in range(self.x.shape[0]):
-            self.simplex.insert([index], filtration=-vector_density[index])
+        for index, neighbors in enumerate(self._list_neighbors(n_neighbors)):
+            self.simplex.insert([index], filtration=-self.density[index])
 
-            neighbors = self.kd_tree.query(
-                [self.x[index]], n_neighbors, return_distance=False
-            )[0][1:]
-
-            for neighbor_index in neighbors:
+            for neighbor in neighbors:
                 self.simplex.insert(
-                    [index, neighbor_index],
-                    filtration=np.mean(
-                        [-vector_density[index], -vector_density[neighbor_index]]
-                    ),
+                    [index, neighbor],
+                    filtration=max(-self.density[index], -self.density[neighbor]),
                 )
 
         self.simplex.persistence()
@@ -106,94 +104,152 @@ class TomatoClustering:
         if visualize:
             plot_persistence(self.simplex.persistence())
 
+    def _list_neighbors(self, n_neighbors: int) -> list[set[int]]:
+        if require_integer(n_neighbors) < 1:
+            raise ValueError("n_neighbors must be at least 1")
+
+        n_samples = len(self.x)
+        rows = self.kd_tree.query(
+            self.x, min(n_neighbors, n_samples), return_distance=False
+        )
+        neighbors: list[set[int]] = [set() for _ in range(n_samples)]
+
+        for index, row in enumerate(rows):
+            for neighbor in row[row != index][: n_neighbors - 1].tolist():
+                neighbors[index].add(neighbor)
+                neighbors[neighbor].add(index)
+
+        return neighbors
+
     def define_clusters(
         self,
         vertexes: np.ndarray,
-        n_simplexes: dict[int, np.ndarray],
+        n_simplexes: Mapping[int, Any],
         n_neighbors: int,
         tau: float = 1e-2,
     ) -> UnionFind:
-        union_find = UnionFind()
+        return merge_peaks(
+            vertexes.tolist(),
+            n_simplexes,
+            self._list_neighbors(n_neighbors),
+            lambda _, prominence: prominence < tau,
+        ).union_find
 
-        for vertex in vertexes:
-            vertex_index = np.nonzero(vertexes == vertex)[0][0]
+    def _merge_all_peaks(self, vertexes: list[int], n_neighbors: int) -> PeakHierarchy:
+        return merge_peaks(
+            vertexes, self.density, self._list_neighbors(n_neighbors), lambda *_: True
+        )
 
-            if neighbors := [
-                neighbor
-                for neighbor in self.kd_tree.query(
-                    [self.x[vertex]], n_neighbors, return_distance=False
-                )[0][1:]
-                if np.nonzero(vertexes == neighbor)[0][0] < vertex_index
-            ]:
-                parent = neighbors[
-                    np.asarray(
-                        [n_simplexes[neighbor] for neighbor in neighbors]
-                    ).argmax()
-                ]
+    def _widen_neighbors(
+        self, vertexes: list[int], n_neighbors: int, n_clusters: int
+    ) -> int:
+        def is_connected(candidate: int) -> bool:
+            hierarchy = self._merge_all_peaks(vertexes, candidate)
+            return hierarchy.count_components() <= n_clusters
 
-                union_find.union(parent, vertex)
+        lower, upper = n_neighbors, min(2 * n_neighbors, len(self.x))
 
-                for neighbor in neighbors:
-                    root = union_find.find(neighbor)
+        while not is_connected(upper):
+            lower, upper = upper, min(2 * upper, len(self.x))
 
-                    if (
-                        root != parent
-                        and min(n_simplexes[parent], n_simplexes[root])
-                        < n_simplexes[vertex] + tau
-                    ):
-                        union_find.union(parent, root)
-                        parent = union_find.find(root)
+        while upper - lower > 1:
+            middle = (lower + upper) // 2
+            lower, upper = (lower, middle) if is_connected(middle) else (middle, upper)
 
-            else:
-                union_find.insert_objects([vertex])
+        return upper
 
-        for vertex in vertexes:
-            union_find.find(vertex)
+    def _select_peaks(
+        self,
+        vertexes: list[int],
+        n_clusters: int,
+        n_neighbors: int,
+        widen_neighbors: bool,
+    ) -> tuple[set[int], int]:
+        if not 1 <= require_integer(n_clusters) <= len(self.x):
+            raise ValueError("n_clusters must be between 1 and the number of samples")
 
-        return union_find
+        hierarchy = self._merge_all_peaks(vertexes, n_neighbors)
+        n_components = hierarchy.count_components()
+
+        if n_components > n_clusters:
+            if not widen_neighbors:
+                raise ValueError(
+                    f"The neighbor graph has {n_components} components, more than "
+                    f"n_clusters={n_clusters}: raise n_neighbors or set "
+                    "widen_neighbors=True"
+                )
+
+            n_neighbors = self._widen_neighbors(vertexes, n_neighbors, n_clusters)
+            hierarchy = self._merge_all_peaks(vertexes, n_neighbors)
+            warnings.warn(
+                f"n_neighbors widened to {n_neighbors} to reach n_clusters={n_clusters}",
+                stacklevel=3,
+            )
+
+        prominences = hierarchy.prominences
+
+        if len(prominences) < n_clusters:
+            raise ValueError(
+                f"n_clusters={n_clusters} exceeds the number of density peaks "
+                f"({len(prominences)}) found with n_neighbors={n_neighbors}"
+            )
+
+        peaks = sorted(prominences, key=lambda peak: -prominences[peak])
+
+        return set(peaks[:n_clusters]), n_neighbors
 
     def fit_predict(
         self,
         n_clusters: int | None = None,
-        tau: float = 1e-2,
-        n_neighbors: int = 6,
+        tau: float | None = None,
+        n_neighbors: int | None = None,
         visualize: bool = False,
+        *,
+        tau_ratio: float = 0.2,
+        widen_neighbors: bool = True,
     ) -> np.ndarray:
-        if not hasattr(self, "simplex"):
-            self.estimate_clusters(n_neighbors=n_neighbors, visualize=visualize)
+        vertexes = np.argsort(-self.density, kind="stable").tolist()
+        self.fitted_neighbors = self.n_neighbors if n_neighbors is None else n_neighbors
 
-        _vertexes, filtrations = [], []
+        if n_clusters is None:
+            threshold = tau_ratio * np.ptp(self.density) if tau is None else tau
 
-        for simplex, filtration in self.simplex.get_filtration():
-            if len(simplex) == 1:
-                _vertexes.append(simplex[0])
-                filtrations.append(-filtration)
+            def is_merged(_: int, prominence: float) -> bool:
+                return prominence < threshold
 
-        vertexes = np.asarray(_vertexes)
-        n_simplexes = dict(zip(vertexes, np.asarray(filtrations)))
+        else:
+            if tau is not None:
+                warnings.warn("tau is ignored when n_clusters is set", stacklevel=2)
 
-        neighbors_counter = n_neighbors
-        union_find = self.define_clusters(vertexes, n_simplexes, n_neighbors, tau=tau)
+            kept_peaks, self.fitted_neighbors = self._select_peaks(
+                vertexes, n_clusters, self.fitted_neighbors, widen_neighbors
+            )
 
-        if n_clusters is not None:
-            while len(
-                np.unique(list(union_find.pointers.values()))
-            ) > n_clusters and neighbors_counter < len(self.x):
-                neighbors_counter = min(neighbors_counter + 2, len(self.x))
-                union_find = self.define_clusters(
-                    vertexes, n_simplexes, neighbors_counter, tau=tau
-                )
+            def is_merged(peak: int, _: float) -> bool:
+                return peak not in kept_peaks
 
-        self.clusters, self.centroids = [], []
+        hierarchy = merge_peaks(
+            vertexes,
+            self.density,
+            self._list_neighbors(self.fitted_neighbors),
+            is_merged,
+        )
+        vertex_peaks = np.asarray(
+            [hierarchy.find_peak(vertex) for vertex in range(len(self.x))]
+        )
 
-        indexes = np.asarray(list(union_find.indexes_to_objects.values()))
-        pointers = np.asarray(list(union_find.pointers.values()))
+        self.centroids = [
+            vertex for vertex in vertexes if vertex_peaks[vertex] == vertex
+        ]
+        self.clusters = [
+            np.nonzero(vertex_peaks == centroid)[0] for centroid in self.centroids
+        ]
+        labels = np.empty(len(self.x), dtype=int)
 
-        for pointer in np.unique(pointers):
-            self.clusters.append(indexes[np.nonzero(pointers == pointer)[0]])
-            self.centroids.append(union_find.indexes_to_objects[int(pointer)])
+        for label, cluster in enumerate(self.clusters):
+            labels[cluster] = label
 
         if visualize:
             plot_clusters(self.x, self.clusters, self.centroids)
 
-        return pointers[np.argsort(indexes)]
+        return labels
