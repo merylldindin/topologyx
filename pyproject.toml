@@ -36,7 +36,7 @@ dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.7",
-    "ty==0.0.115",
+    "ty==1.3.0",
     "marimo==0.26.1",
 ]
 
@@ -66,8 +66,8 @@ select = ["E", "F", "I001", "W"]
 include = ["src/topologyx", "tests"]
 
 [tool.ty.rules]
-unresolved-import = "warn"
-unresolved-attribute = "warn"
+import-not-found = "warn"
+missing-attribute = "warn"
 
 [tool.ty.terminal]
 error-on-warning = false

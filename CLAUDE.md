@@ -66,7 +66,7 @@ CI runs on `pull_request`, `merge_group` and `workflow_dispatch`. It runs the sa
 
 Two gates are weaker than they look:
 
-- **`make types` passes warnings.** `error-on-warning = false`, and `unresolved-import` and `unresolved-attribute` are set to `warn`, so it exits 0 while reporting diagnostics. The tree is at zero diagnostics across `src/` and `tests/`; read the output and keep it there.
+- **`make types` passes warnings.** `error-on-warning = false`, and `import-not-found` and `missing-attribute` are set to `warn`, so it exits 0 while reporting diagnostics. The tree is at zero diagnostics across `src/` and `tests/`; read the output and keep it there.
 - **Ruff selects only `E`, `F`, `I001`, `W`.** Annotation, naming and docstring rules are enforced by nobody, so what `CONTRIBUTING.md` states about typing and naming is convention a reviewer checks, not a gate. One convention it does not state: no inline comments and no docstrings — names carry the meaning, and a comment is a second source of truth nothing verifies.
 
 ## Release
