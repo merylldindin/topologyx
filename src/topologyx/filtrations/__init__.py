@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from enum import Enum
 from typing import Protocol
 
@@ -12,6 +13,7 @@ class SimplexTreeProtocol(Protocol):
     def persistence_intervals_in_dimension(
         self, dimension: int
     ) -> list[tuple[float, float]]: ...
+    def get_filtration(self) -> Iterator[tuple[list[int], float]]: ...
     def insert(self, simplex: list[int], filtration: float = 0.0) -> bool: ...
     def set_dimension(self, dimension: int) -> None: ...
     def initialize_filtration(self) -> None: ...
@@ -53,10 +55,10 @@ class Filtration:
 
             if vector.shape[1] == 1:
                 for i in np.arange(len(vector)):
-                    self.simplex.insert([i], filtration=vector[i])
+                    self.simplex.insert([i], filtration=float(vector[i, 0]))
 
                 for i in np.arange(len(vector) - 1):
-                    self.simplex.insert([i, i + 1], filtration=vector[i])
+                    self.simplex.insert([i, i + 1], filtration=float(vector[i, 0]))
 
             elif vector.shape[1] == 2:
                 for index in range(len(vector)):
@@ -141,13 +143,11 @@ class Filtration:
         n_neighbors: int,
     ) -> float:
         points = []
-        for alpha in range(n_divisions):
-            for beta in range(n_divisions - alpha):
+        for alpha in range(n_divisions + 1):
+            for beta in range(n_divisions - alpha + 1):
                 gamma = n_divisions - alpha - beta
 
-                points.append(
-                    [(alpha * p + beta * q + gamma * r) / float(n_divisions), p, q, r]
-                )
+                points.append((alpha * p + beta * q + gamma * r) / float(n_divisions))
 
         return max(self.get_density_estimate(np.asarray(points), n_neighbors))
 
