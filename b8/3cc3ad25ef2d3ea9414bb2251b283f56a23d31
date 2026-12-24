@@ -1,0 +1,23 @@
+README.md
+  s_18ff505ae5e85b::t_0c6e32ef15f419 86,89-111
+  s_18ff505ae5e85b::t_1df2561581d47c 112
+CLAUDE.md
+  s_18ff505ae5e85b::t_0c6e32ef15f419 17,25
+  s_18ff505ae5e85b::t_814d3090d99b08 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b83cc3ad25ef2d3ea9414bb2251b283f56a23d31",
+  "prompts": {},
+  "sessions": {
+    "s_18ff505ae5e85b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "230b4dac-7b29-4e9a-b1f0-3083597882bc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Meryll Dindin <merylldin@gmail.com>"
+    }
+  }
+}
