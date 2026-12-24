@@ -191,4 +191,4 @@ class TomatoClustering:
         if visualize:
             plot_clusters(self.x, self.clusters, self.centroids)
 
-        return pointers
+        return pointers[np.argsort(indexes)]

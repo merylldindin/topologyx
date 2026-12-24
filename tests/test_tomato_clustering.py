@@ -150,3 +150,17 @@ def test_x_plan_unchanged_for_2d_data(simple_2d_data: np.ndarray) -> None:
     tomato = TomatoClustering(simple_2d_data)
 
     np.testing.assert_array_equal(tomato.x_plan, simple_2d_data)
+
+
+def test_fit_predict_labels_follow_input_rows() -> None:
+    offsets = np.random.default_rng(seed=0).normal(scale=0.3, size=(90, 2))
+    groups = np.arange(90) % 3
+    centers = np.array([[0, 0], [10, 0], [0, 10]])
+    tomato = TomatoClustering(centers[groups] + offsets)
+
+    labels = tomato.fit_predict(n_clusters=3)
+
+    assert len(set(labels)) == 3
+    assert len(set(zip(groups, labels))) == 3
+    for cluster in tomato.clusters:
+        assert len(set(labels[cluster])) == 1
