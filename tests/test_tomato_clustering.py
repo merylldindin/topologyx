@@ -190,3 +190,21 @@ def test_define_clusters_points_every_vertex_at_its_root() -> None:
 
     for pointer in union_find.pointers.values():
         assert union_find.pointers[pointer] == pointer
+
+
+def test_fit_predict_applies_tau_without_cluster_count() -> None:
+    points = np.random.default_rng(seed=0).random(size=(150, 2))
+
+    strict = TomatoClustering(points).fit_predict(tau=0.0)
+    lenient = TomatoClustering(points).fit_predict(tau=100.0)
+
+    assert len(set(lenient)) == 1
+    assert len(set(strict)) > 1
+
+
+def test_fit_predict_applies_tau_with_cluster_count() -> None:
+    x, y = make_blobs(n_samples=120, centers=2, random_state=0)
+
+    labels = TomatoClustering(x).fit_predict(n_clusters=2, tau=1e-4)
+
+    assert len(set(labels)) == 2
