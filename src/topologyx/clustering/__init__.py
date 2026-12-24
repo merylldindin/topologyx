@@ -176,8 +176,10 @@ class TomatoClustering:
         union_find = self.define_clusters(vertexes, n_simplexes, n_neighbors, tau=tau)
 
         if n_clusters is not None:
-            while len(np.unique(list(union_find.pointers.values()))) > n_clusters:
-                neighbors_counter += 2
+            while len(
+                np.unique(list(union_find.pointers.values()))
+            ) > n_clusters and neighbors_counter < len(self.x):
+                neighbors_counter = min(neighbors_counter + 2, len(self.x))
                 union_find = self.define_clusters(
                     vertexes, n_simplexes, neighbors_counter, tau=tau
                 )

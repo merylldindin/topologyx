@@ -208,3 +208,19 @@ def test_fit_predict_applies_tau_with_cluster_count() -> None:
     labels = TomatoClustering(x).fit_predict(n_clusters=2, tau=1e-4)
 
     assert len(set(labels)) == 2
+
+
+def test_fit_predict_searches_up_to_the_sample_count() -> None:
+    rows = [[20, 14], [12, 16], [-10, 14], [18, 4], [-12, -2], [10, -8], [-2, 0]]
+
+    labels = TomatoClustering(np.array(rows)).fit_predict(n_clusters=1, tau=0)
+
+    assert len(set(labels)) == 1
+
+
+def test_fit_predict_stops_when_neighbors_are_exhausted() -> None:
+    points = np.array([[0], [10], [20], [20], [30], [40]])
+
+    labels = TomatoClustering(points).fit_predict(n_clusters=1, tau=0)
+
+    assert len(labels) == len(points)
