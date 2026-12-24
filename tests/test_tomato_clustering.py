@@ -1,4 +1,5 @@
 import numpy as np
+from sklearn.datasets import make_blobs
 
 from topologyx.clustering import TomatoClustering
 
@@ -164,3 +165,28 @@ def test_fit_predict_labels_follow_input_rows() -> None:
     assert len(set(zip(groups, labels))) == 3
     for cluster in tomato.clusters:
         assert len(set(labels[cluster])) == 1
+
+
+def test_fit_predict_gives_each_merged_cluster_one_label() -> None:
+    x, y = make_blobs(n_samples=150, random_state=42)
+    tomato = TomatoClustering(x)
+
+    labels = tomato.fit_predict()
+
+    assert len(set(labels)) == 3
+    assert len(set(zip(y, labels))) == 3
+    assert sorted(len(cluster) for cluster in tomato.clusters) == [50, 50, 50]
+
+
+def test_define_clusters_points_every_vertex_at_its_root() -> None:
+    tomato = TomatoClustering(np.random.default_rng(seed=35).normal(size=(36, 2)))
+    values = {
+        simplex[0]: -filtration
+        for simplex, filtration in tomato.simplex.get_filtration()
+        if len(simplex) == 1
+    }
+
+    union_find = tomato.define_clusters(np.asarray(list(values)), values, 6)
+
+    for pointer in union_find.pointers.values():
+        assert union_find.pointers[pointer] == pointer

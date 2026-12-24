@@ -147,6 +147,9 @@ class TomatoClustering:
             else:
                 union_find.insert_objects([vertex])
 
+        for vertex in vertexes:
+            union_find.find(vertex)
+
         return union_find
 
     def fit_predict(
