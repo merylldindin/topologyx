@@ -85,12 +85,13 @@ class TomatoClustering:
         return vector_density
 
     def estimate_clusters(self, n_neighbors: int = 6, visualize: bool = False) -> None:
-        self.density = self.estimate_density(visualize=visualize)
         self.kd_tree = KDTree(self.x, metric="euclidean")
+        neighbors_by_row = self._list_neighbors(n_neighbors)
         self.n_neighbors = n_neighbors
+        self.density = self.estimate_density(visualize=visualize)
         self.simplex = OwnedSimplexTree()
 
-        for index, neighbors in enumerate(self._list_neighbors(n_neighbors)):
+        for index, neighbors in enumerate(neighbors_by_row):
             self.simplex.insert([index], filtration=-self.density[index])
 
             for neighbor in neighbors:

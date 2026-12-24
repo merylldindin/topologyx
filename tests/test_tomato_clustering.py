@@ -411,3 +411,14 @@ def test_widening_accepts_narrow_integers() -> None:
 
     with pytest.warns(UserWarning, match="widened to 71"):
         TomatoClustering(x).fit_predict(n_clusters=1, n_neighbors=n_neighbors)
+
+
+def test_rejected_estimate_keeps_the_previous_one() -> None:
+    tomato = TomatoClustering(np.arange(6.0)[:, None])
+    labels = tomato.fit_predict()
+
+    with pytest.raises(ValueError, match="n_neighbors"):
+        tomato.estimate_clusters(n_neighbors=0)
+
+    np.testing.assert_array_equal(tomato.fit_predict(), labels)
+    assert tomato.simplex.num_vertices() == 6
