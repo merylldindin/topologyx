@@ -24,10 +24,10 @@ def measure_distance(
     return np.sqrt(np.sort(squares, axis=1)[:, :n_neighbors].mean(axis=1))
 
 
+@pytest.mark.parametrize("seed", [0, 3])
 @pytest.mark.parametrize("n_divisions", [1, 2, 3, 5])
-def test_dtm_filtration_matches_brute_force(
-    point_cloud: np.ndarray, n_divisions: int
-) -> None:
+def test_dtm_filtration_matches_brute_force(seed: int, n_divisions: int) -> None:
+    point_cloud = np.random.default_rng(seed).normal(size=(40, 2))
     simplex = Filtration(point_cloud).apply_dtm_filtration(5, n_divisions)
     values = list(simplex.get_filtration())
 
@@ -36,6 +36,15 @@ def test_dtm_filtration_matches_brute_force(
         samples = sample_barycentric_grid(point_cloud[vertexes], n_divisions)
         expected = measure_distance(point_cloud, samples, 5).max()
         assert value == pytest.approx(expected)
+
+
+def test_dtm_triangle_samples_its_centroid() -> None:
+    filtration = Filtration(np.array([[0.0, 0.0], [6.0, 0.0], [3.0, 6.0]]))
+
+    simplex = filtration.apply_dtm_filtration(n_neighbors=1, n_divisions=3)
+    values = {tuple(vertexes): value for vertexes, value in simplex.get_filtration()}
+
+    assert values[(0, 1, 2)] == pytest.approx(np.sqrt(13))
 
 
 def test_dtm_diagram_has_no_rounding_intervals(point_cloud: np.ndarray) -> None:
@@ -103,6 +112,30 @@ def test_manual_filtration_accepts_lists_and_unsigned_integers(dimension: int) -
         assert list(filtration.simplex.get_filtration()) == list(
             expected.simplex.get_filtration()
         )
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_manual_filtration_orders_points_by_last_coordinate(dimension: int) -> None:
+    points = np.random.default_rng(seed=0).normal(size=(12, dimension))
+    highest = int(points[:, -1].argmax())
+
+    simplex = Filtration(points, use_alpha=False).simplex
+    vertexes, value = next(iter(simplex.get_filtration()))
+
+    assert vertexes == [highest]
+    assert value == -points[highest, -1]
+
+
+def test_levels_enter_edges_at_highest_endpoint() -> None:
+    serie = np.array([0.0, 2.0, 1.0, 3.0])
+    levels = Levels(serie)
+
+    for simplex, heights in (
+        (levels.upper_simplex, serie),
+        (levels.lower_simplex, -serie),
+    ):
+        for vertexes, value in simplex.get_filtration():
+            assert value == max(heights[vertexes])
 
 
 @pytest.mark.parametrize("dtype", ["float64", "uint8"])

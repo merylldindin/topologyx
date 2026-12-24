@@ -287,8 +287,12 @@ class Levels:
             self.lower_simplex.insert([index], filtration=-serie[index])
 
         for index in np.arange(len(serie) - 1):
-            self.upper_simplex.insert([index, index + 1], filtration=serie[index])
-            self.lower_simplex.insert([index, index + 1], filtration=-serie[index])
+            self.upper_simplex.insert(
+                [index, index + 1], filtration=max(serie[index : index + 2])
+            )
+            self.lower_simplex.insert(
+                [index, index + 1], filtration=-min(serie[index : index + 2])
+            )
 
         self.upper_simplex.initialize_filtration()
         self.lower_simplex.initialize_filtration()
