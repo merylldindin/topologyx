@@ -400,3 +400,16 @@ def test_descriptors_read_the_first_two_columns() -> None:
     diagram = np.array([[0.0, 2.0, 0.0], [1.0, 3.0, 0.0]])
 
     np.testing.assert_array_equal(build_betti_curve(diagram, 0, 4, 5), [1, 2, 1, 0, 0])
+
+
+def test_descriptors_sample_single_precision_bounds_exactly() -> None:
+    bounds: Any = np.array([1000, 1001], dtype=np.float32)
+    diagram = np.array([[1000 + 1 / 3 - 1e-5, 1002.0]])
+
+    np.testing.assert_array_equal(
+        build_betti_curve(diagram, bounds[0], bounds[1], 4), [0, 1, 1, 1]
+    )
+    np.testing.assert_array_equal(
+        build_persistence_image(diagram, bounds, (0, 2), (3, 3), 1e-8),
+        build_persistence_image(diagram, (1000, 1001), (0, 2), (3, 3), 1e-8),
+    )

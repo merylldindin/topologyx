@@ -33,7 +33,7 @@ def _build_grid(
     if maximum is None:
         maximum = finite_values.max() if finite_values.size else 0.0
 
-    return np.linspace(minimum, maximum, num=n_points)
+    return np.linspace(float(minimum), float(maximum), num=n_points)
 
 
 def build_betti_curve(
@@ -84,7 +84,7 @@ def build_persistence_landscape(
 def _integrate_gaussians(
     centers: np.ndarray, bounds: tuple[float, float], n_pixels: int, deviation: float
 ) -> np.ndarray:
-    edges = np.linspace(bounds[0], bounds[1], num=n_pixels + 1)
+    edges = np.linspace(float(bounds[0]), float(bounds[1]), num=n_pixels + 1)
     scaled = (edges - centers[:, None]) / (deviation * np.sqrt(2))
 
     return np.diff(np.vectorize(erf, otypes=[float])(scaled), axis=1) / 2
@@ -104,8 +104,8 @@ def build_persistence_image(
     image_size: tuple[int, int],
     variance: float,
 ) -> np.ndarray:
-    if variance <= 0:
-        raise ValueError("variance must be positive")
+    if not 0 < variance < np.inf:
+        raise ValueError("variance must be positive and finite")
 
     intervals = _read_finite_intervals(persistence)
 
