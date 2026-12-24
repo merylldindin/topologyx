@@ -2,9 +2,10 @@ from typing import Any
 
 import numpy as np
 import pytest
+from gudhi.representations import BettiCurve
 
 from topologyx.filtrations import Filtration, FiltrationType, Levels
-from topologyx.filtrations.utils import build_betti_curve
+from topologyx.filtrations.utils import build_betti_curve, build_persistence_image
 
 HEXAGON = np.array([[0, 0], [10, 0], [0, 10], [10, 10], [5, 14], [14, 5]])
 
@@ -139,15 +140,13 @@ def test_manual_filtration_accepts_lists_and_unsigned_integers(dimension: int) -
 
 
 @pytest.mark.parametrize("dimension", [2, 3])
-def test_manual_filtration_orders_points_by_last_coordinate(dimension: int) -> None:
-    points = np.random.default_rng(seed=0).normal(size=(12, dimension))
-    highest = int(points[:, -1].argmax())
+def test_manual_filtration_enters_edges_at_highest_endpoint(dimension: int) -> None:
+    points = np.random.default_rng(seed=0).normal(size=(40, dimension))
 
     simplex = Filtration(points, use_alpha=False).simplex
-    vertexes, value = next(iter(simplex.get_filtration()))
 
-    assert vertexes == [highest]
-    assert value == -points[highest, -1]
+    for vertexes, value in simplex.get_filtration():
+        assert value == max(-points[vertexes, -1])
 
 
 def test_levels_enter_edges_at_highest_endpoint() -> None:
@@ -202,7 +201,7 @@ def test_descriptor_bounds_ignore_masked_intervals() -> None:
     )
 
     np.testing.assert_array_equal(
-        build_betti_curve(diagram, n_points=5), [0, 1, 1, 1, 0]
+        build_betti_curve(diagram, n_points=5), [1, 1, 1, 1, 0]
     )
 
 
@@ -212,14 +211,14 @@ def test_levels_descriptors_keep_finite_features_beside_infinite_ones() -> None:
     _, lower_curve = levels.betti_curves(n_points=5)
     _, lower_landscapes = levels.persistence_landscapes(n_points=5)
 
-    np.testing.assert_array_equal(lower_curve, [1, 2, 3, 2, 0])
+    np.testing.assert_array_equal(lower_curve, [2, 2, 3, 2, 0])
     assert np.isfinite(lower_landscapes).all()
     assert lower_landscapes.any()
 
 
 def test_descriptors_accept_iterators_with_explicit_bounds() -> None:
     curve = build_betti_curve(iter([(1.0, 3.0)]), minimum=1, maximum=3, n_points=3)
-    np.testing.assert_array_equal(curve, [0, 1, 0])
+    np.testing.assert_array_equal(curve, [1, 1, 0])
 
 
 def test_empty_diagrams_keep_birth_and_death_columns() -> None:
@@ -241,3 +240,110 @@ def test_empty_diagram_gives_zero_descriptors() -> None:
         filtration.persistence_landscapes(), np.zeros((10, 100))
     )
     np.testing.assert_array_equal(filtration.persistence_image(), np.zeros((32, 32)))
+
+
+@pytest.mark.parametrize("n_divisions", [1, 3, 4, 5])
+def test_dtm_filtration_matches_brute_force_on_tetrahedra(n_divisions: int) -> None:
+    cloud = np.random.default_rng(seed=1).normal(size=(25, 3))
+
+    simplex = Filtration(cloud).apply_dtm_filtration(4, n_divisions)
+    values = {tuple(vertexes): value for vertexes, value in simplex.get_filtration()}
+
+    assert max(map(len, values)) == 4
+    for vertexes, value in values.items():
+        samples = sample_barycentric_grid(cloud[list(vertexes)], n_divisions)
+        expected = measure_distance(cloud, samples, 4).max()
+        assert value == pytest.approx(expected)
+
+
+def test_dtm_filtration_finds_the_cavity_of_a_tetrahedron() -> None:
+    corners = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+
+    simplex = Filtration(corners).apply_dtm_filtration(1, 4)
+    cavities = simplex.persistence_intervals_in_dimension(2)
+
+    np.testing.assert_allclose(cavities, [[np.sqrt(2), np.sqrt(3)]])
+
+
+@pytest.mark.parametrize("scale", [1, 10])
+def test_alpha_sublevel_filtration_takes_the_vertex_maximum(scale: int) -> None:
+    cloud = np.random.default_rng(seed=2).normal(size=(40, 2)) * scale
+    filtration = Filtration(cloud)
+    distances = measure_distance(cloud, cloud, 5)
+
+    for vertexes, value in filtration.apply_sublevel_filtration().get_filtration():
+        assert value == pytest.approx(distances[vertexes].max())
+
+
+def test_betti_curve_matches_gudhi() -> None:
+    generator = np.random.default_rng(seed=3)
+    births = generator.integers(0, 8, size=(30, 1))
+    diagram = np.hstack([births, births + generator.integers(1, 6, size=(30, 1))])
+
+    expected = BettiCurve(resolution=15, sample_range=[0, 14]).fit_transform([diagram])
+
+    np.testing.assert_array_equal(
+        build_betti_curve(diagram, minimum=0, maximum=14, n_points=15), expected[0]
+    )
+
+
+def test_betti_curve_counts_single_precision_births() -> None:
+    diagram = np.array([[0.7, 1.0]], dtype=np.float32)
+
+    curve = build_betti_curve(diagram, minimum=diagram[0, 0], maximum=1, n_points=2)
+
+    np.testing.assert_array_equal(curve, [1, 0])
+
+
+def test_betti_curve_skips_partially_masked_intervals() -> None:
+    diagram = np.ma.array([[1.0, 3.0], [99.0, 100.0]], mask=[[0, 0], [0, 1]])
+
+    np.testing.assert_array_equal(
+        build_betti_curve(diagram, n_points=5), [1, 1, 1, 1, 0]
+    )
+
+
+def test_persistence_image_integrates_the_weighted_surface() -> None:
+    diagram = np.array([[0.5, 2.5], [1.0, 2.0]])
+    lifetimes, variance, oversampling = np.array([2.0, 1.0]), 0.3, 200
+    births = (np.arange(4 * oversampling) + 0.5) / oversampling
+    heights = (np.arange(3 * oversampling) + 0.5) / oversampling
+    surface = sum(
+        lifetime
+        / 3
+        * np.exp(
+            -((births - birth) ** 2 + (heights[:, None] - lifetime) ** 2)
+            / (2 * variance)
+        )
+        / (2 * np.pi * variance)
+        for birth, lifetime in zip(diagram[:, 0], lifetimes)
+    )
+    pixels = surface.reshape(3, oversampling, 4, oversampling).sum(axis=(1, 3))
+
+    image = build_persistence_image(diagram, (0, 4), (0, 3), (3, 4), variance)
+
+    np.testing.assert_allclose(image[::-1], pixels / oversampling**2, rtol=1e-4)
+
+
+@pytest.mark.parametrize("image_size", [(8, 4), (4, 8), (1, 1)])
+def test_persistence_image_keeps_its_shape_and_mass(
+    image_size: tuple[int, int],
+) -> None:
+    for diagram in (np.array([[1.0, 4.0]]), np.array([[1.0, 4.0], [2.0, 5.0]])):
+        image = build_persistence_image(diagram, None, None, image_size, 1e-8)
+
+        assert image.shape == image_size
+        assert image.sum() == pytest.approx(len(diagram), rel=0.01)
+
+
+def test_persistence_image_places_births_right_and_lifetimes_up() -> None:
+    image = build_persistence_image(
+        np.array([[2.5, 9.0]]), (0, 4), (0, 8), (8, 4), 0.01
+    )
+
+    assert np.unravel_index(image.argmax(), image.shape) == (1, 2)
+
+
+def test_persistence_image_rejects_nonpositive_variance() -> None:
+    with pytest.raises(ValueError, match="variance"):
+        build_persistence_image(np.array([[0.0, 1.0]]), None, None, (4, 4), 0)
