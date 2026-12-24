@@ -1,0 +1,31 @@
+README.md
+  s_18ff505ae5e85b::t_a9515e8d04d5dc 95-96,100,102,109
+src/topologyx/clustering/__init__.py
+  s_18ff505ae5e85b::t_a9515e8d04d5dc 133-136
+src/topologyx/filtrations/utils.py
+  s_18ff505ae5e85b::t_a9515e8d04d5dc 58,119-126
+src/topologyx/trees.py
+  s_18ff505ae5e85b::t_a9515e8d04d5dc 29-35
+tests/test_filtrations.py
+  s_18ff505ae5e85b::t_a9515e8d04d5dc 8-12,354-378
+tests/test_tomato_clustering.py
+  s_18ff505ae5e85b::t_a9515e8d04d5dc 334-357
+tests/test_trees.py
+  s_18ff505ae5e85b::t_a9515e8d04d5dc 71-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b652571c6c0860d46b3eaa8ae1c28b8cd9cd39d8",
+  "prompts": {},
+  "sessions": {
+    "s_18ff505ae5e85b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "230b4dac-7b29-4e9a-b1f0-3083597882bc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Meryll Dindin <merylldin@gmail.com>"
+    }
+  }
+}
