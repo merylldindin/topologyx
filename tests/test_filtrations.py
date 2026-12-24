@@ -1,3 +1,5 @@
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -37,6 +39,24 @@ def test_dtm_filtration_matches_brute_force(seed: int, n_divisions: int) -> None
         samples = sample_barycentric_grid(point_cloud[vertexes], n_divisions)
         expected = measure_distance(point_cloud, samples, 5).max()
         assert value == pytest.approx(expected)
+
+
+def test_dtm_diagram_keeps_its_features(point_cloud: np.ndarray) -> None:
+    filtration = Filtration(point_cloud)
+
+    filtration.build_persistence_diagram(FiltrationType.DTM, dimension=1)
+
+    np.testing.assert_allclose(
+        filtration.diagram, [[0.429075, 0.440523], [0.571254, 0.571350]], atol=1e-6
+    )
+
+
+def test_dtm_filtration_rejects_fractional_divisions() -> None:
+    n_divisions: Any = 2.5
+    filtration = Filtration(np.array([[0.0], [6.0]]))
+
+    with pytest.raises(TypeError):
+        filtration.apply_dtm_filtration(n_neighbors=1, n_divisions=n_divisions)
 
 
 def test_dtm_triangle_samples_its_centroid() -> None:
@@ -154,16 +174,35 @@ def test_levels_accept_a_single_column_and_unsigned_integers(
     np.testing.assert_allclose(lower, [[-2, -1]])
 
 
-@pytest.mark.parametrize(
-    "serie",
-    [
-        np.array([0.0, np.nan, 1.0]),
-        np.ma.array([0.0, 99.0, 1.0], mask=[False, True, False]),
-    ],
-)
-def test_levels_reject_missing_values(serie: np.ndarray) -> None:
+def test_levels_reject_missing_values() -> None:
     with pytest.raises(ValueError, match="NaN"):
+        Levels(np.array([0.0, np.nan, 1.0]))
+
+
+def test_masked_values_are_rejected() -> None:
+    serie = np.ma.masked_equal([0.0, 99.0, 1.0, 3.0], 99.0)
+
+    with pytest.raises(ValueError, match="masked"):
         Levels(serie)
+    for use_alpha in (True, False):
+        with pytest.raises(ValueError, match="masked"):
+            Filtration(serie[:, None], use_alpha=use_alpha)
+
+
+def test_levels_accept_a_single_column_matrix() -> None:
+    upper, _ = Levels(np.matrix([[0], [2], [1], [3]])).build_persistence_diagram()
+
+    np.testing.assert_allclose(upper, [[1, 2]])
+
+
+def test_descriptor_bounds_ignore_masked_intervals() -> None:
+    diagram = np.ma.array(
+        [[1.0, 3.0], [99.0, 100.0]], mask=[[False, False], [True, True]]
+    )
+
+    np.testing.assert_array_equal(
+        build_betti_curve(diagram, n_points=5), [0, 1, 1, 1, 0]
+    )
 
 
 def test_levels_descriptors_keep_finite_features_beside_infinite_ones() -> None:

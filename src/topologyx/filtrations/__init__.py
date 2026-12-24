@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from enum import Enum
+from operator import index as require_integer
 from typing import Protocol
 
 import gudhi
@@ -29,6 +30,13 @@ from topologyx.filtrations.utils import (
 )
 
 
+def _read_unmasked_array(values: np.ndarray) -> np.ndarray:
+    if np.ma.is_masked(values):
+        raise ValueError("Input contains masked values")
+
+    return np.asarray(values)
+
+
 def _collect_finite_intervals(
     persistence: list[tuple[int, tuple[float, float]]],
 ) -> np.ndarray:
@@ -43,8 +51,9 @@ def _sample_segment(p: np.ndarray, q: np.ndarray, n_divisions: int) -> np.ndarra
 
     start, end = np.asarray(p, dtype=float), np.asarray(q, dtype=float)
     step = (end - start) / float(n_divisions)
+    multiples = np.arange(require_integer(n_divisions))[:, None]
 
-    return np.vstack([start + np.arange(n_divisions)[:, None] * step, end])
+    return np.vstack([start + multiples * step, end])
 
 
 class FiltrationType(Enum):
@@ -60,7 +69,7 @@ class Filtration:
         use_alpha: bool = True,
         leaf_size: int = 30,
     ) -> None:
-        self.vector = np.asarray(vector)
+        self.vector = _read_unmasked_array(vector)
         self.kd_tree = KDTree(self.vector, leaf_size=leaf_size, metric="euclidean")
 
         if use_alpha:
@@ -279,7 +288,7 @@ class Levels:
     def __init__(self, serie: np.ndarray) -> None:
         self.upper_simplex = gudhi.SimplexTree()
         self.lower_simplex = gudhi.SimplexTree()
-        serie = np.ma.asarray(serie, dtype=float).filled(np.nan).reshape(len(serie))
+        serie = _read_unmasked_array(serie).astype(float).reshape(len(serie))
 
         if np.isnan(serie).any():
             raise ValueError("Input contains NaN")

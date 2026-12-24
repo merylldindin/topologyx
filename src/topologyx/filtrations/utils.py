@@ -12,7 +12,7 @@ def functionize(vector: np.ndarray, descriptor: tuple[float, float]) -> np.ndarr
 
 
 def _find_finite_bounds(persistence: Any) -> tuple[float, float]:
-    values = np.asarray(persistence, dtype=float)
+    values = np.ma.asarray(persistence, dtype=float).compressed()
     finite_values = values[np.isfinite(values)]
 
     if finite_values.size == 0:
