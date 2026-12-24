@@ -78,3 +78,12 @@ def test_pickles_preserve_the_assigned_dimension() -> None:
 
     assert len(tree.persistence_intervals_in_dimension(1)) > 0
     assert clone.persistence() == tree.persistence()
+
+
+def test_pickles_follow_pruning() -> None:
+    tree = Levels(np.array([0.0, 1.0, 0.0])).upper_simplex
+    tree.prune_above_filtration(0.5)
+
+    clone = pickle.loads(pickle.dumps(tree))
+
+    assert clone.persistence() == tree.persistence()

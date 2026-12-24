@@ -212,7 +212,9 @@ class TomatoClustering:
         widen_neighbors: bool = True,
     ) -> np.ndarray:
         vertexes = np.argsort(-self.density, kind="stable").tolist()
-        self.fitted_neighbors = self.n_neighbors if n_neighbors is None else n_neighbors
+        n_neighbors = require_integer(
+            self.n_neighbors if n_neighbors is None else n_neighbors
+        )
 
         if n_clusters is None:
             threshold = tau_ratio * np.ptp(self.density) if tau is None else tau
@@ -224,8 +226,8 @@ class TomatoClustering:
             if tau is not None:
                 warnings.warn("tau is ignored when n_clusters is set", stacklevel=2)
 
-            kept_peaks, self.fitted_neighbors = self._select_peaks(
-                vertexes, n_clusters, self.fitted_neighbors, widen_neighbors
+            kept_peaks, n_neighbors = self._select_peaks(
+                vertexes, n_clusters, n_neighbors, widen_neighbors
             )
 
             def is_merged(peak: int, _: float) -> bool:
@@ -234,13 +236,14 @@ class TomatoClustering:
         hierarchy = merge_peaks(
             vertexes,
             self.density,
-            self._list_neighbors(self.fitted_neighbors),
+            self._list_neighbors(n_neighbors),
             is_merged,
         )
         vertex_peaks = np.asarray(
             [hierarchy.find_peak(vertex) for vertex in range(len(self.x))]
         )
 
+        self.fitted_neighbors = n_neighbors
         self.centroids = [
             vertex for vertex in vertexes if vertex_peaks[vertex] == vertex
         ]

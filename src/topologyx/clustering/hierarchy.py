@@ -32,7 +32,11 @@ def merge_peaks(
 
     for vertex in vertexes:
         denser_neighbors = sorted(
-            (item for item in neighbors[vertex] if ranks[item] < ranks[vertex]),
+            (
+                item
+                for item in neighbors[vertex]
+                if ranks.get(item, np.inf) < ranks[vertex]
+            ),
             key=ranks.__getitem__,
         )
 

@@ -27,7 +27,7 @@ class OwnedSimplexTree(gudhi.SimplexTree):
         return self.copy()
 
     def __getstate__(self) -> tuple[Any, int]:
-        return super().__getstate__(), self.upper_bound_dimension()
+        return super().__getstate__(), self.dimension()
 
     def __setstate__(self, state: tuple[Any, int]) -> None:
         tree_state, dimension = state

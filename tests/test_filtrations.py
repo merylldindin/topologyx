@@ -376,3 +376,27 @@ def test_persistence_landscapes_order_tents_and_keep_infinite_intervals() -> Non
     landscapes = build_persistence_landscape(diagram, 0, 6, 3, 13)
 
     np.testing.assert_allclose(landscapes, np.sort(tents, axis=0)[::-1])
+
+
+def test_persistence_image_weighs_lifetimes_and_skips_infinite_intervals() -> None:
+    finite = build_persistence_image([[0, 1], [0, 4]], None, None, (4, 4), 1e-8)
+    infinite = build_persistence_image([[0, 1], [0, np.inf]], None, None, (4, 4), 1e-8)
+
+    assert finite.sum() == pytest.approx(1.25, rel=0.01)
+    assert infinite.sum() == pytest.approx(1, rel=0.01)
+
+
+def test_persistence_image_supports_large_offsets() -> None:
+    offset = 1_700_000_000_000_000.0
+
+    image = build_persistence_image(
+        [[offset, offset + 3_000_000]], None, None, (8, 8), 1e-8
+    )
+
+    assert image.sum() == pytest.approx(1, rel=0.01)
+
+
+def test_descriptors_read_the_first_two_columns() -> None:
+    diagram = np.array([[0.0, 2.0, 0.0], [1.0, 3.0, 0.0]])
+
+    np.testing.assert_array_equal(build_betti_curve(diagram, 0, 4, 5), [1, 2, 1, 0, 0])

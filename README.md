@@ -98,7 +98,7 @@ Without `n_clusters`, peaks merge when their prominence is below `tau`. When `ta
   - When the neighbor graph has more components than `n_clusters`, `fit_predict` widens `n_neighbors` with a warning and stores the value in `tomato.fitted_neighbors`. Pass `widen_neighbors=False` to get an error instead.
   - Low-density clusters are not discarded as background noise. Filter them with `tomato.density[tomato.centroids]`.
 - **`apply_dtm_filtration`** gives each simplex of the alpha complex the maximum distance to measure over a regular grid of `n_divisions` steps per edge. This is an approximation and not a published construction. The distance is 1-Lipschitz, so a sampled value is below the true maximum by at most the largest distance between a point of the simplex and its nearest sample. GUDHI's `DTMRipsComplex` implements a published alternative.
-- **Persistence images** follow [Adams et al. (2017)](https://jmlr.org/papers/v18/16-337.html): persistence is death minus birth, the weight is linear and zero at zero persistence, and each pixel integrates the surface. `image_size` is `(height, width)`, with births increasing to the right and persistence increasing upwards.
+- **Persistence images** follow [Adams et al. (2017)](https://jmlr.org/papers/v18/16-337.html): persistence is death minus birth, the weight grows linearly from zero at zero persistence to one at the upper persistence bound (by default the longest interval) and stays at one above it, and each pixel integrates the surface. `image_size` is `(height, width)`, with births increasing to the right and persistence increasing upwards.
 - **Betti curves** count an interval from its birth up to, but not including, its death. Diagrams leave out intervals that never die.
 
 ### Upgrading to 1.5

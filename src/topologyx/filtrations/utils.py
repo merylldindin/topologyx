@@ -10,7 +10,8 @@ PADDING_DEVIATIONS = 3
 
 def _read_intervals(persistence: Any) -> np.ndarray:
     values = persistence if isinstance(persistence, np.ndarray) else list(persistence)
-    intervals = np.ma.asarray(values, dtype=float).filled(np.nan).reshape(-1, 2)
+    table = np.ma.asarray(values, dtype=float).filled(np.nan)
+    intervals = table[:, :2] if table.size else table.reshape(-1, 2)
 
     return intervals[~np.isnan(intervals).any(axis=1)]
 
@@ -90,7 +91,8 @@ def _integrate_gaussians(
 
 
 def _pad_bounds(values: np.ndarray, deviation: float) -> tuple[float, float]:
-    margin = PADDING_DEVIATIONS * deviation
+    rounding = PADDING_DEVIATIONS * np.spacing(np.abs(values).max())
+    margin = max(PADDING_DEVIATIONS * deviation, float(rounding))
 
     return float(values.min()) - margin, float(values.max()) + margin
 

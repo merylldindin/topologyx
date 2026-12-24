@@ -1,3 +1,5 @@
+from typing import Any
+
 import numpy as np
 import pytest
 from gudhi.clustering.tomato import Tomato
@@ -355,3 +357,57 @@ def test_fit_predict_reuses_the_estimated_neighbors() -> None:
     np.testing.assert_array_equal(
         tomato.fit_predict(tau=0.01, n_neighbors=6), six_neighbors
     )
+
+
+def test_define_clusters_accepts_a_subset_of_rows() -> None:
+    tomato = TomatoClustering(np.array([0, 1, 3, 20, 30, 50])[:, None])
+
+    union_find = tomato.define_clusters(
+        np.array([0, 1]), {0: 2.0, 1: 1.0}, n_neighbors=2, tau=0
+    )
+
+    assert set(union_find.objects_to_indexes) == {0, 1}
+    assert len(set(union_find.pointers.values())) == 1
+
+
+def test_default_threshold_is_a_fifth_of_the_density_range() -> None:
+    tomato = TomatoClustering(np.random.default_rng(9).normal(size=(60, 2)))
+
+    labels = tomato.fit_predict()
+
+    assert len(set(labels)) == 2
+    np.testing.assert_array_equal(
+        labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+def test_labels_follow_decreasing_peak_density() -> None:
+    x, _ = make_blobs(n_samples=150, random_state=42)
+    tomato = TomatoClustering(x)
+    tomato.fit_predict()
+
+    assert np.all(np.diff(tomato.density[tomato.centroids]) < 0)
+
+
+def test_fewer_rows_than_neighbors_form_one_cluster() -> None:
+    labels = TomatoClustering(np.array([[0, 0], [1, 0], [0, 1]])).fit_predict()
+
+    np.testing.assert_array_equal(labels, [0, 0, 0])
+
+
+def test_failed_fit_keeps_the_fitted_neighbors() -> None:
+    tomato = TomatoClustering(np.arange(6.0)[:, None])
+    tomato.fit_predict(n_clusters=1)
+
+    with pytest.raises(ValueError, match="components"):
+        tomato.fit_predict(n_clusters=1, n_neighbors=1, widen_neighbors=False)
+
+    assert tomato.fitted_neighbors == 6
+
+
+def test_widening_accepts_narrow_integers() -> None:
+    n_neighbors: Any = np.int8(64)
+    x = np.concatenate([np.arange(70.0), 1000 + np.arange(70.0)])[:, None]
+
+    with pytest.warns(UserWarning, match="widened to 71"):
+        TomatoClustering(x).fit_predict(n_clusters=1, n_neighbors=n_neighbors)
