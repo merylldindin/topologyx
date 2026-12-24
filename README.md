@@ -83,8 +83,32 @@ from topologyx.clustering import TomatoClustering
 
 tomato = TomatoClustering(data)
 _ = tomato.estimate_clusters(visualize=True)
-_ = tomato.fit_predict(n_clusters=3, visualize=True)
+labels = tomato.fit_predict(n_clusters=3, visualize=True)
 ```
+
+`labels[i]` is the cluster of row `i` and indexes `tomato.clusters` and `tomato.centroids`, where each centroid is the row of the cluster's density peak.
+
+Without `n_clusters`, peaks merge when their prominence is below `tau`. When `tau` is omitted, the threshold is `tau_ratio` (0.2 by default) times the range of the estimated density.
+
+### Methods and Approximations
+
+- **ToMATo** follows Algorithm 1 of [Chazal, Guibas, Oudot and Skraba (2013)](https://geometrica.saclay.inria.fr/data/Steve.Oudot/clustering/jacm_oudot.pdf): two clusters merge when their lower peak rises less than `tau` above the current point, and the higher peak survives. Three choices are ours:
+  - The relative default threshold is a heuristic. The paper reads `tau` from the persistence diagram, which `tomato.estimate_clusters(visualize=True)` plots.
+  - When the neighbor graph has more components than `n_clusters`, `fit_predict` widens `n_neighbors` with a warning and stores the value in `tomato.fitted_neighbors`. Pass `widen_neighbors=False` to get an error instead.
+  - Low-density clusters are not discarded as background noise. Filter them with `tomato.density[tomato.centroids]`.
+- **`apply_dtm_filtration`** gives each simplex of the alpha complex the maximum distance to measure over a regular grid of `n_divisions` steps per edge. This is an approximation and not a published construction. The distance is 1-Lipschitz, so a sampled value is below the true maximum by at most the distance from any point of the simplex to its nearest sample. GUDHI's `DTMRipsComplex` implements a published alternative.
+- **Persistence images** follow [Adams et al. (2017)](https://jmlr.org/papers/v18/16-337.html): persistence is death minus birth, the weight is linear and zero at zero persistence, and each pixel integrates the surface. `image_size` is `(height, width)`, with births increasing to the right and persistence increasing upwards.
+- **Betti curves** count an interval from its birth up to, but not including, its death. Diagrams hold finite intervals only.
+
+### Upgrading to 1.5
+
+These results differ from 1.4. Pin `topologyx<1.5` to reproduce earlier ones.
+
+- `fit_predict` compares `tau` with cluster peaks, uses the relative default threshold, returns labels numbered from 0 by decreasing peak density, and raises an error when `n_clusters` exceeds the number of density peaks. `n_clusters` overrides `tau`.
+- Edges enter at the higher endpoint value instead of the mean, in `TomatoClustering` and in `Filtration` with `use_alpha=False`.
+- Persistence images use full persistence and pixel integrals, so explicit `y_extremas` are now in units of death minus birth.
+- Betti curves include the birth of each interval.
+- `apply_sublevel_filtration` no longer mixes squared alpha values with distances.
 
 ### Local Installation
 
