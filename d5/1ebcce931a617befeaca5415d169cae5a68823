@@ -1,0 +1,30 @@
+examples/filtrations.py
+  s_18ff505ae5e85b::t_a04659ececaa26 121
+src/topologyx/filtrations/__init__.py
+  s_18ff505ae5e85b::t_a04659ececaa26 3,11-12,20,62-70,88-92,95,116,136,142-143,187-206,213,244-249,326-327
+  s_18ff505ae5e85b::t_f0dff39ad20ffe 137-140
+src/topologyx/trees.py
+  s_18ff505ae5e85b::t_f0dff39ad20ffe 26
+  s_18ff505ae5e85b::t_a04659ececaa26 1-25,27-31
+tests/test_filtrations.py
+  s_18ff505ae5e85b::t_ec690e8198b341 5,8,143-144,148-149,204,214,221,243-349
+src/topologyx/filtrations/utils.py
+  s_18ff505ae5e85b::t_a04659ececaa26 1,8,11-13,15,18-29,31-32,34-35,44-46,48,58,60,62,65,83-84,86-89,92-93,95,105-106,108,110-111,113-117,119-124,126
+  s_18ff505ae5e85b::t_f0dff39ad20ffe 30,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d51ebcce931a617befeaca5415d169cae5a68823",
+  "prompts": {},
+  "sessions": {
+    "s_18ff505ae5e85b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "230b4dac-7b29-4e9a-b1f0-3083597882bc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Meryll Dindin <merylldin@gmail.com>"
+    }
+  }
+}
