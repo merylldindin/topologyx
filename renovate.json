@@ -60,6 +60,12 @@
       "matchPackageNames": ["!python"]
     },
     {
+      "description": "Runtime dependencies are published as ranges so that projects installing this package can upgrade them; the global pin strategy would turn them back into exact versions. An in-range release reaches uv.lock through lock file maintenance, and a PR opens only for a release past the cap",
+      "matchDepTypes": ["project.dependencies"],
+      "matchCategories": ["python"],
+      "rangeStrategy": "widen"
+    },
+    {
       "automerge": true,
       "labels": ["python", "major"],
       "matchDepTypes": ["dependency-groups"],

@@ -14,12 +14,12 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "gudhi==3.13.0",
-    "jax==0.12.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
-    "keras==3.16.0",
-    "matplotlib==3.11.2",
-    "numpy==2.5.5",
-    "scikit-learn==1.10.0",
+    "gudhi>=3.12.0,<3.14",
+    "jax>=0.7.1,<0.13; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "keras>=3.12.0,<4",
+    "matplotlib>=3.10.5,<4",
+    "numpy>=2.3.2,<3",
+    "scikit-learn>=1.7.2,<2",
 ]
 
 [project.scripts]
