@@ -29,6 +29,14 @@ from topologyx.filtrations.utils import (
 )
 
 
+def _collect_finite_intervals(
+    persistence: list[tuple[int, tuple[float, float]]],
+) -> np.ndarray:
+    return np.asarray(
+        [[birth, death] for _, (birth, death) in persistence if death < np.inf]
+    )
+
+
 class FiltrationType(Enum):
     DTM = "dtm"
     SIMPLE = "simple"
@@ -63,9 +71,9 @@ class Filtration:
                         [i, i + 1], filtration=max(vector[i : i + 2, 0])
                     )
 
-            elif vector.shape[1] == 2:
+            elif vector.shape[1] in (2, 3):
                 for index in range(len(vector)):
-                    self.simplex.insert([index], filtration=-vector[index, 1])
+                    self.simplex.insert([index], filtration=-vector[index, -1])
 
                     for neighbor in self.kd_tree.query(
                         [vector[index, :]], 5, return_distance=False
@@ -73,21 +81,7 @@ class Filtration:
                         self.simplex.insert(
                             [index, neighbor],
                             filtration=np.mean(
-                                [-vector[index, 1], -vector[neighbor, 1]]
-                            ),
-                        )
-
-            elif vector.shape[1] == 3:
-                for index in range(len(vector)):
-                    self.simplex.insert([index], filtration=-vector[index, 2])
-
-                    for neighbor in self.kd_tree.query(
-                        [vector[index, :]], 5, return_distance=False
-                    )[0][1:]:
-                        self.simplex.insert(
-                            [index, neighbor],
-                            filtration=np.mean(
-                                [-vector[index, 2], -vector[neighbor, 2]]
+                                [-vector[index, -1], -vector[neighbor, -1]]
                             ),
                         )
 
@@ -308,23 +302,10 @@ class Levels:
         if visualize:
             plot_persistences(upper_persistence, lower_persistence)
 
-        upper_persistence = np.asarray(
-            [
-                [component[1][0], component[1][1]]
-                for component in upper_persistence
-                if component[1][1] < np.inf
-            ]
+        return (
+            _collect_finite_intervals(upper_persistence),
+            _collect_finite_intervals(lower_persistence),
         )
-
-        lower_persistence = np.asarray(
-            [
-                [component[1][0], component[1][1]]
-                for component in lower_persistence
-                if component[1][1] < np.inf
-            ]
-        )
-
-        return upper_persistence, lower_persistence
 
     def betti_curves(
         self,
