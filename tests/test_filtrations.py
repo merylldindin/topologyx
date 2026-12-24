@@ -1,7 +1,9 @@
 import numpy as np
 import pytest
 
-from topologyx.filtrations import Filtration, FiltrationType
+from topologyx.filtrations import Filtration, FiltrationType, Levels
+
+HEXAGON = np.array([[0, 0], [10, 0], [0, 10], [10, 10], [5, 14], [14, 5]])
 
 
 @pytest.fixture
@@ -9,43 +11,120 @@ def point_cloud() -> np.ndarray:
     return np.random.default_rng(seed=0).normal(size=(40, 2))
 
 
-def test_dtm_filtration_keeps_segment_values_and_monotonicity(
-    point_cloud: np.ndarray,
+def sample_barycentric_grid(corners: np.ndarray, n_divisions: int) -> np.ndarray:
+    axes = np.meshgrid(*[np.arange(n_divisions + 1)] * len(corners))
+    weights = np.stack(axes, axis=-1).reshape(-1, len(corners))
+    return weights[weights.sum(axis=1) == n_divisions] @ corners / n_divisions
+
+
+def measure_distance(
+    cloud: np.ndarray, samples: np.ndarray, n_neighbors: int
+) -> np.ndarray:
+    squares = np.square(samples[:, None, :] - cloud[None, :, :]).sum(axis=2)
+    return np.sqrt(np.sort(squares, axis=1)[:, :n_neighbors].mean(axis=1))
+
+
+@pytest.mark.parametrize("n_divisions", [1, 2, 3, 5])
+def test_dtm_filtration_matches_brute_force(
+    point_cloud: np.ndarray, n_divisions: int
 ) -> None:
-    filtration = Filtration(point_cloud)
+    simplex = Filtration(point_cloud).apply_dtm_filtration(5, n_divisions)
+    values = list(simplex.get_filtration())
 
-    simplex = filtration.apply_dtm_filtration(n_neighbors=5, n_divisions=5)
-    values = {tuple(vertexes): value for vertexes, value in simplex.get_filtration()}
-    segments = [vertexes for vertexes in values if len(vertexes) == 2]
-    triangles = [vertexes for vertexes in values if len(vertexes) == 3]
+    assert {len(vertexes) for vertexes, _ in values} == {1, 2, 3}
+    for vertexes, value in values:
+        samples = sample_barycentric_grid(point_cloud[vertexes], n_divisions)
+        expected = measure_distance(point_cloud, samples, 5).max()
+        assert value == pytest.approx(expected)
 
-    assert len(triangles) > 0
-    for i, j in segments:
-        assert values[(i, j)] == pytest.approx(
-            filtration.compute_segment_maximum_density(
-                point_cloud[i], point_cloud[j], n_divisions=5, n_neighbors=5
-            )
+
+def test_dtm_diagram_has_no_rounding_intervals(point_cloud: np.ndarray) -> None:
+    filtration = Filtration(point_cloud + 1000)
+
+    filtration.build_persistence_diagram(FiltrationType.DTM, dimension=1)
+
+    lifetimes = filtration.diagram[:, 1] - filtration.diagram[:, 0]
+    assert len(lifetimes) > 0
+    assert lifetimes.min() > 1e-6
+
+
+@pytest.mark.parametrize(
+    ("dtype", "offset"), [("int16", 20000), ("uint8", 60), ("float32", 60)]
+)
+def test_dtm_filtration_is_independent_of_input_type(dtype: str, offset: int) -> None:
+    cloud = HEXAGON + offset
+
+    narrow = Filtration(cloud.astype(dtype)).apply_dtm_filtration()
+    wide = Filtration(cloud.astype("float64")).apply_dtm_filtration()
+
+    assert list(narrow.get_filtration()) == list(wide.get_filtration())
+
+
+@pytest.mark.parametrize(("n_neighbors", "n_divisions"), [(0, 5), (5, 0), (5, -1)])
+def test_dtm_filtration_rejects_nonpositive_parameters(
+    point_cloud: np.ndarray, n_neighbors: int, n_divisions: int
+) -> None:
+    with pytest.raises(ValueError, match="must be at least 1"):
+        Filtration(point_cloud).apply_dtm_filtration(n_neighbors, n_divisions)
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "uint8"])
+def test_one_dimensional_filtration_enters_edges_at_highest_endpoint(
+    dtype: str,
+) -> None:
+    heights = [0, 2, 1, 3]
+    filtration = Filtration(np.array(heights, dtype=dtype)[:, None], use_alpha=False)
+
+    for vertexes, value in filtration.simplex.get_filtration():
+        assert value == max(heights[vertex] for vertex in vertexes)
+    filtration.build_persistence_diagram()
+    np.testing.assert_allclose(filtration.diagram, [[1, 2]])
+
+
+def test_one_dimensional_sublevel_diagram_ignores_direction() -> None:
+    heights = np.array([[0.0], [0.0], [2.0], [1.0], [3.0]])
+    forward = Filtration(heights, use_alpha=False)
+    backward = Filtration(heights[::-1], use_alpha=False)
+
+    forward.build_persistence_diagram(FiltrationType.SUBLEVEL)
+    backward.build_persistence_diagram(FiltrationType.SUBLEVEL)
+
+    np.testing.assert_allclose(forward.diagram, [[np.sqrt(14 / 5), 2]])
+    np.testing.assert_allclose(backward.diagram, forward.diagram)
+
+
+@pytest.mark.parametrize("dimension", [1, 2, 3])
+def test_manual_filtration_accepts_lists_and_unsigned_integers(dimension: int) -> None:
+    points = np.random.default_rng(seed=0).integers(0, 9, size=(12, dimension))
+    expected = Filtration(points.astype("float64"), use_alpha=False)
+
+    for vector in (points.tolist(), points.astype("uint8")):
+        filtration = Filtration(vector, use_alpha=False)
+        assert list(filtration.simplex.get_filtration()) == list(
+            expected.simplex.get_filtration()
         )
-    for i, j, k in triangles:
-        faces = [values[(i, j)], values[(i, k)], values[(j, k)]]
-        assert values[(i, j, k)] >= max(faces)
 
 
-@pytest.mark.parametrize("dimension", [0, 1])
-def test_dtm_persistence_diagram_has_ordered_intervals(
-    point_cloud: np.ndarray, dimension: int
+@pytest.mark.parametrize("dtype", ["float64", "uint8"])
+@pytest.mark.parametrize("shape", [(4,), (4, 1)])
+def test_levels_accept_a_single_column_and_unsigned_integers(
+    dtype: str, shape: tuple[int, ...]
 ) -> None:
-    filtration = Filtration(point_cloud)
+    serie = np.array([0, 2, 1, 3], dtype=dtype).reshape(shape)
 
-    filtration.build_persistence_diagram(FiltrationType.DTM, dimension)
+    upper, lower = Levels(serie).build_persistence_diagram()
 
-    assert filtration.diagram.ndim == 2
-    assert np.all(filtration.diagram[:, 0] <= filtration.diagram[:, 1])
+    np.testing.assert_allclose(upper, [[1, 2]])
+    np.testing.assert_allclose(lower, [[-2, -1]])
 
 
-def test_one_dimensional_filtration_without_alpha_complex() -> None:
-    filtration = Filtration(np.array([[0.0], [2.0], [1.0], [3.0]]), use_alpha=False)
+def test_empty_diagram_gives_zero_descriptors() -> None:
+    filtration = Filtration(np.arange(5.0)[:, None], use_alpha=False)
 
     filtration.build_persistence_diagram()
 
-    np.testing.assert_allclose(filtration.diagram, [[1.0, 2.0]])
+    np.testing.assert_array_equal(filtration.betti_curve(), np.zeros(100))
+    np.testing.assert_array_equal(
+        filtration.persistence_landscapes(), np.zeros((10, 100))
+    )
+    np.testing.assert_array_equal(filtration.persistence_image(), np.zeros((32, 32)))

@@ -52,13 +52,16 @@ class Filtration:
 
         else:
             self.simplex = gudhi.SimplexTree()
+            vector = self.vector.astype(float)
 
             if vector.shape[1] == 1:
                 for i in np.arange(len(vector)):
-                    self.simplex.insert([i], filtration=float(vector[i, 0]))
+                    self.simplex.insert([i], filtration=vector[i, 0])
 
                 for i in np.arange(len(vector) - 1):
-                    self.simplex.insert([i, i + 1], filtration=float(vector[i, 0]))
+                    self.simplex.insert(
+                        [i, i + 1], filtration=max(vector[i : i + 2, 0])
+                    )
 
             elif vector.shape[1] == 2:
                 for index in range(len(vector)):
@@ -94,6 +97,9 @@ class Filtration:
             self.simplex.initialize_filtration()
 
     def get_density_estimate(self, points: np.ndarray, n_neighbors: int) -> np.ndarray:
+        if n_neighbors < 1:
+            raise ValueError("n_neighbors must be at least 1")
+
         neighbors = self.kd_tree.query(points, n_neighbors, return_distance=True)
 
         return np.sqrt(np.sum(np.square(neighbors[0]), axis=1) / n_neighbors)
@@ -124,6 +130,10 @@ class Filtration:
         n_divisions: int,
         n_neighbors: int,
     ) -> float:
+        if n_divisions < 1:
+            raise ValueError("n_divisions must be at least 1")
+
+        p, q = np.asarray(p, dtype=float), np.asarray(q, dtype=float)
         step = (q - p) / float(n_divisions)
         points = np.zeros((n_divisions + 1, len(p)))
 
@@ -142,14 +152,23 @@ class Filtration:
         n_divisions: int,
         n_neighbors: int,
     ) -> float:
-        points = []
-        for alpha in range(n_divisions + 1):
-            for beta in range(n_divisions - alpha + 1):
-                gamma = n_divisions - alpha - beta
+        segment_maximum = max(
+            self.compute_segment_maximum_density(start, end, n_divisions, n_neighbors)
+            for start, end in ((p, q), (p, r), (q, r))
+        )
+        interior_weights = [
+            (alpha, beta, n_divisions - alpha - beta)
+            for alpha in range(1, n_divisions - 1)
+            for beta in range(1, n_divisions - alpha)
+        ]
 
-                points.append((alpha * p + beta * q + gamma * r) / float(n_divisions))
+        if not interior_weights:
+            return segment_maximum
 
-        return max(self.get_density_estimate(np.asarray(points), n_neighbors))
+        corners = np.asarray([p, q, r], dtype=float)
+        points = np.asarray(interior_weights) @ corners / float(n_divisions)
+
+        return max(segment_maximum, *self.get_density_estimate(points, n_neighbors))
 
     def apply_dtm_filtration(
         self, n_neighbors: int = 5, n_divisions: int = 5
@@ -264,6 +283,7 @@ class Levels:
     def __init__(self, serie: np.ndarray) -> None:
         self.upper_simplex = gudhi.SimplexTree()
         self.lower_simplex = gudhi.SimplexTree()
+        serie = np.asarray(serie, dtype=float).reshape(len(serie))
 
         for index in np.arange(len(serie)):
             self.upper_simplex.insert([index], filtration=serie[index])

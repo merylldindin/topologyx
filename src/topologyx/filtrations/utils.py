@@ -17,6 +17,9 @@ def build_betti_curve(
     maximum: float | None = None,
     n_points: int = 100,
 ) -> np.ndarray:
+    if len(persistence) == 0:
+        return np.zeros(n_points)
+
     if minimum is None:
         minimum = np.min(persistence)
 
@@ -37,6 +40,9 @@ def build_persistence_landscape(
     n_landscapes: int = 5,
     n_points: int = 100,
 ) -> np.ndarray:
+    if len(persistence) == 0:
+        return np.zeros((n_landscapes, n_points))
+
     if minimum is None:
         minimum = np.min(persistence)
 
@@ -105,6 +111,9 @@ def build_persistence_image(
     variance: float,
 ) -> np.ndarray:
     image = np.zeros(image_size)
+
+    if len(persistence) == 0:
+        return image
 
     normalized_persistence = persistence.copy()
     normalized_persistence[:, 1] = (
