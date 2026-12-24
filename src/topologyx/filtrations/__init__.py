@@ -279,6 +279,9 @@ class Levels:
         self.lower_simplex = gudhi.SimplexTree()
         serie = np.asarray(serie, dtype=float).reshape(len(serie))
 
+        if np.isnan(serie).any():
+            raise ValueError("Input contains NaN")
+
         for index in np.arange(len(serie)):
             self.upper_simplex.insert([index], filtration=serie[index])
             self.lower_simplex.insert([index], filtration=-serie[index])

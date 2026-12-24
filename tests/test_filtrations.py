@@ -118,6 +118,11 @@ def test_levels_accept_a_single_column_and_unsigned_integers(
     np.testing.assert_allclose(lower, [[-2, -1]])
 
 
+def test_levels_reject_missing_values() -> None:
+    with pytest.raises(ValueError, match="NaN"):
+        Levels(np.array([0.0, np.nan, 1.0]))
+
+
 def test_empty_diagram_gives_zero_descriptors() -> None:
     filtration = Filtration(np.arange(5.0)[:, None], use_alpha=False)
 
