@@ -118,7 +118,7 @@ def _(betti_curves, cloud, filtration, persistence_landscapes):
     import gudhi
     import matplotlib.pyplot as plt
 
-    diagram = [(0, tuple(e)) for e in filtration.simplex]
+    diagram = [(0, tuple(e)) for e in filtration.diagram]
 
     fig, axes = plt.subplots(nrows=4, ncols=2, figsize=(18, 14))
     grid = axes[0, 0].get_gridspec()

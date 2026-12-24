@@ -122,7 +122,7 @@ def _(ClusterGenerator, ClusterStructure, TomatoClustering):
     generator_random = ClusterGenerator(structure=ClusterStructure.RANDOM, randomize=30)
     tomato_random = TomatoClustering(*generator_random.generate())
     _ = tomato_random.estimate_clusters(n_neighbors=10, visualize=True)
-    _ = tomato_random.fit_predict(n_clusters=6, tau=0.001, visualize=True)
+    _ = tomato_random.fit_predict(n_clusters=6, visualize=True)
     return
 
 
@@ -141,7 +141,7 @@ def _(ClusterGenerator, ClusterStructure, TomatoClustering):
     )
     tomato_circles = TomatoClustering(*generator_circles.generate())
     _ = tomato_circles.estimate_clusters(n_neighbors=25, visualize=True)
-    _ = tomato_circles.fit_predict(n_clusters=2, tau=1.0, visualize=True)
+    _ = tomato_circles.fit_predict(n_clusters=2, visualize=True)
     return
 
 

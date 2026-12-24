@@ -1,5 +1,9 @@
+from typing import Any
+
 import numpy as np
-from sklearn.datasets import make_blobs
+import pytest
+from gudhi.clustering.tomato import Tomato
+from sklearn.datasets import make_blobs, make_moons
 
 from topologyx.clustering import TomatoClustering
 
@@ -47,7 +51,7 @@ def test_estimate_clusters_creates_simplex_tree(simple_2d_data: np.ndarray) -> N
 def test_fit_predict_returns_cluster_assignments(simple_2d_data: np.ndarray) -> None:
     tomato = TomatoClustering(simple_2d_data)
 
-    pointers = tomato.fit_predict(n_clusters=2)
+    pointers = tomato.fit_predict(n_clusters=2, n_neighbors=4)
 
     assert pointers is not None
     assert len(pointers) == len(simple_2d_data)
@@ -56,7 +60,7 @@ def test_fit_predict_returns_cluster_assignments(simple_2d_data: np.ndarray) -> 
 def test_fit_predict_with_n_clusters(simple_2d_data: np.ndarray) -> None:
     tomato = TomatoClustering(simple_2d_data)
 
-    pointers = tomato.fit_predict(n_clusters=2)
+    pointers = tomato.fit_predict(n_clusters=2, n_neighbors=4)
     unique_clusters = np.unique(pointers)
 
     assert len(unique_clusters) <= 2
@@ -65,7 +69,7 @@ def test_fit_predict_with_n_clusters(simple_2d_data: np.ndarray) -> None:
 def test_fit_predict_creates_clusters_and_centroids(simple_2d_data: np.ndarray) -> None:
     tomato = TomatoClustering(simple_2d_data)
 
-    tomato.fit_predict(n_clusters=2)
+    tomato.fit_predict(n_clusters=2, n_neighbors=4)
 
     assert hasattr(tomato, "clusters")
     assert hasattr(tomato, "centroids")
@@ -106,7 +110,7 @@ def test_tomato_circles_clustering(circles_data: tuple[np.ndarray, np.ndarray]) 
 def test_fit_predict_with_custom_tau(simple_2d_data: np.ndarray) -> None:
     tomato = TomatoClustering(simple_2d_data)
 
-    pointers = tomato.fit_predict(n_clusters=2, tau=0.1)
+    pointers = tomato.fit_predict(tau=0.1)
 
     assert pointers is not None
     assert len(pointers) == len(simple_2d_data)
@@ -192,35 +196,229 @@ def test_define_clusters_points_every_vertex_at_its_root() -> None:
         assert union_find.pointers[pointer] == pointer
 
 
-def test_fit_predict_applies_tau_without_cluster_count() -> None:
-    points = np.random.default_rng(seed=0).random(size=(150, 2))
-
-    strict = TomatoClustering(points).fit_predict(tau=0.0)
-    lenient = TomatoClustering(points).fit_predict(tau=100.0)
-
-    assert len(set(lenient)) == 1
-    assert len(set(strict)) > 1
+def label_by_first_row(labels: np.ndarray) -> list[int]:
+    first_rows: dict[int, int] = {}
+    return [first_rows.setdefault(label, row) for row, label in enumerate(labels)]
 
 
-def test_fit_predict_applies_tau_with_cluster_count() -> None:
-    x, y = make_blobs(n_samples=120, centers=2, random_state=0)
+def build_reference(tomato: TomatoClustering, n_neighbors: int) -> Tomato:
+    distances = np.linalg.norm(tomato.x[:, None] - tomato.x[None], axis=2)
+    neighbors = [
+        [row, *(item for item in np.argsort(line) if item != row)][:n_neighbors]
+        for row, line in enumerate(distances)
+    ]
+    reference = Tomato(
+        graph_type="manual", density_type="manual", symmetrize_graph=True
+    )
+    return reference.fit(neighbors, weights=tomato.density)
 
-    labels = TomatoClustering(x).fit_predict(n_clusters=2, tau=1e-4)
+
+@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("n_neighbors", [4, 6, 10])
+def test_fit_predict_matches_gudhi(seed: int, n_neighbors: int) -> None:
+    generator = np.random.default_rng(seed)
+    points = generator.normal(size=(int(generator.integers(30, 150)), 2))
+    tomato = TomatoClustering(points)
+    reference = build_reference(tomato, n_neighbors)
+
+    for tau_ratio in (0.0, 0.05, 0.2, 0.6):
+        labels = tomato.fit_predict(n_neighbors=n_neighbors, tau_ratio=tau_ratio)
+        reference.merge_threshold_ = tau_ratio * np.ptp(tomato.density)
+        assert label_by_first_row(labels) == label_by_first_row(reference.labels_)
+
+    n_components = len(reference.max_weight_per_cc_)
+    for n_clusters in range(n_components, reference.n_leaves_ + 1):
+        labels = tomato.fit_predict(n_clusters=n_clusters, n_neighbors=n_neighbors)
+        reference.n_clusters_ = n_clusters
+        assert label_by_first_row(labels) == label_by_first_row(reference.labels_)
+
+
+def test_fit_predict_compares_tau_with_cluster_peaks() -> None:
+    tomato = TomatoClustering(np.random.default_rng(56).normal(size=(100, 2)))
+
+    labels = tomato.fit_predict(tau=0.01)
+
+    assert sorted(np.bincount(labels)) == [49, 51]
+    assert sorted(tomato.centroids) == [41, 60]
+
+
+def test_labels_index_clusters_and_density_peaks() -> None:
+    x, _ = make_blobs(n_samples=150, random_state=42)
+    tomato = TomatoClustering(x)
+
+    labels = tomato.fit_predict()
+
+    for label, (cluster, centroid) in enumerate(
+        zip(tomato.clusters, tomato.centroids, strict=True)
+    ):
+        assert set(labels[cluster]) == {label}
+        assert centroid == cluster[tomato.density[cluster].argmax()]
+
+
+def test_estimate_clusters_stores_vertex_densities(simple_2d_data: np.ndarray) -> None:
+    tomato = TomatoClustering(np.vstack([simple_2d_data, simple_2d_data * 1.7]))
+
+    for vertexes, value in tomato.simplex.get_filtration():
+        assert value == max(-tomato.density[vertexes])
+
+
+def test_default_threshold_ignores_density_scale() -> None:
+    points = np.random.default_rng(seed=4).normal(size=(120, 2))
+
+    labels = TomatoClustering(points).fit_predict()
+
+    np.testing.assert_array_equal(labels, TomatoClustering(points * 64).fit_predict())
+
+
+def test_tau_ratio_and_tau_control_merging() -> None:
+    tomato = TomatoClustering(np.random.default_rng(seed=0).random(size=(150, 2)))
+    density_range = np.ptp(tomato.density)
+
+    assert len(set(tomato.fit_predict(tau_ratio=0))) > len(set(tomato.fit_predict()))
+    assert len(set(tomato.fit_predict(tau_ratio=2))) == 1
+    np.testing.assert_array_equal(
+        tomato.fit_predict(tau=0.1 * density_range, tau_ratio=2),
+        tomato.fit_predict(tau_ratio=0.1),
+    )
+
+
+def test_cluster_count_overrides_tau_with_a_warning() -> None:
+    x, _ = make_blobs(n_samples=120, centers=2, random_state=0)
+    tomato = TomatoClustering(x)
+
+    with pytest.warns(UserWarning, match="tau is ignored"):
+        labels = tomato.fit_predict(n_clusters=2, tau=100.0)
 
     assert len(set(labels)) == 2
 
 
-def test_fit_predict_searches_up_to_the_sample_count() -> None:
-    rows = [[20, 14], [12, 16], [-10, 14], [18, 4], [-12, -2], [10, -8], [-2, 0]]
+def test_widening_neighbors_reaches_the_smallest_sufficient_graph() -> None:
+    x, y = make_moons(n_samples=300, noise=0.05, random_state=0)
+    tomato = TomatoClustering(x)
 
-    labels = TomatoClustering(np.array(rows)).fit_predict(n_clusters=1, tau=0)
+    with pytest.raises(ValueError, match="components"):
+        tomato.fit_predict(n_clusters=2, n_neighbors=4, widen_neighbors=False)
+    with pytest.warns(UserWarning, match="widened"):
+        labels = tomato.fit_predict(n_clusters=2, n_neighbors=4)
+
+    assert tomato.n_neighbors == 6
+    assert tomato.fitted_neighbors > 4
+    assert len(set(zip(y, labels))) == 2
+    with pytest.raises(ValueError, match="components"):
+        tomato.fit_predict(
+            n_clusters=2,
+            n_neighbors=tomato.fitted_neighbors - 1,
+            widen_neighbors=False,
+        )
+
+
+@pytest.mark.parametrize("n_clusters", [0, -1, 9])
+def test_fit_predict_rejects_impossible_cluster_counts(
+    simple_2d_data: np.ndarray, n_clusters: int
+) -> None:
+    with pytest.raises(ValueError, match="n_clusters must be between"):
+        TomatoClustering(simple_2d_data).fit_predict(n_clusters=n_clusters)
+
+
+def test_fit_predict_rejects_more_clusters_than_peaks(
+    simple_2d_data: np.ndarray,
+) -> None:
+    with pytest.raises(ValueError, match="exceeds the number of density peaks"):
+        TomatoClustering(simple_2d_data).fit_predict(n_clusters=2)
+
+
+def test_coincident_rows_stay_connected() -> None:
+    points = np.array([[0], [10], [20], [20], [30], [40]])
+
+    labels = TomatoClustering(points).fit_predict(n_clusters=1)
 
     assert len(set(labels)) == 1
 
 
-def test_fit_predict_stops_when_neighbors_are_exhausted() -> None:
-    points = np.array([[0], [10], [20], [20], [30], [40]])
+def test_define_clusters_applies_tau_to_array_densities() -> None:
+    tomato = TomatoClustering(np.random.default_rng(56).normal(size=(100, 2)))
+    vertexes = np.argsort(-tomato.density, kind="stable")
+    densities = {vertex: tomato.density[[vertex]] for vertex in vertexes.tolist()}
 
-    labels = TomatoClustering(points).fit_predict(n_clusters=1, tau=0)
+    for tau, n_clusters in ((0.01, 2), (100.0, 1)):
+        union_find = tomato.define_clusters(vertexes, densities, 6, tau=tau)
+        assert len(set(union_find.pointers.values())) == n_clusters
 
-    assert len(labels) == len(points)
+
+def test_fit_predict_reuses_the_estimated_neighbors() -> None:
+    tomato = TomatoClustering(np.random.default_rng(0).random(size=(150, 2)))
+    six_neighbors = tomato.fit_predict(tau=0.01)
+
+    tomato.estimate_clusters(n_neighbors=25)
+    labels = tomato.fit_predict(tau=0.01)
+
+    assert tomato.fitted_neighbors == 25
+    assert len(set(labels)) < len(set(six_neighbors))
+    np.testing.assert_array_equal(
+        tomato.fit_predict(tau=0.01, n_neighbors=6), six_neighbors
+    )
+
+
+def test_define_clusters_accepts_a_subset_of_rows() -> None:
+    tomato = TomatoClustering(np.array([0, 1, 3, 20, 30, 50])[:, None])
+
+    union_find = tomato.define_clusters(
+        np.array([0, 1]), {0: 2.0, 1: 1.0}, n_neighbors=2, tau=0
+    )
+
+    assert set(union_find.objects_to_indexes) == {0, 1}
+    assert len(set(union_find.pointers.values())) == 1
+
+
+def test_default_threshold_is_a_fifth_of_the_density_range() -> None:
+    tomato = TomatoClustering(np.random.default_rng(9).normal(size=(60, 2)))
+
+    labels = tomato.fit_predict()
+
+    assert len(set(labels)) == 2
+    np.testing.assert_array_equal(
+        labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+def test_labels_follow_decreasing_peak_density() -> None:
+    x, _ = make_blobs(n_samples=150, random_state=42)
+    tomato = TomatoClustering(x)
+    tomato.fit_predict()
+
+    assert np.all(np.diff(tomato.density[tomato.centroids]) < 0)
+
+
+def test_fewer_rows_than_neighbors_form_one_cluster() -> None:
+    labels = TomatoClustering(np.array([[0, 0], [1, 0], [0, 1]])).fit_predict()
+
+    np.testing.assert_array_equal(labels, [0, 0, 0])
+
+
+def test_failed_fit_keeps_the_fitted_neighbors() -> None:
+    tomato = TomatoClustering(np.arange(6.0)[:, None])
+    tomato.fit_predict(n_clusters=1)
+
+    with pytest.raises(ValueError, match="components"):
+        tomato.fit_predict(n_clusters=1, n_neighbors=1, widen_neighbors=False)
+
+    assert tomato.fitted_neighbors == 6
+
+
+def test_widening_accepts_narrow_integers() -> None:
+    n_neighbors: Any = np.int8(64)
+    x = np.concatenate([np.arange(70.0), 1000 + np.arange(70.0)])[:, None]
+
+    with pytest.warns(UserWarning, match="widened to 71"):
+        TomatoClustering(x).fit_predict(n_clusters=1, n_neighbors=n_neighbors)
+
+
+def test_rejected_estimate_keeps_the_previous_one() -> None:
+    tomato = TomatoClustering(np.arange(6.0)[:, None])
+    labels = tomato.fit_predict()
+
+    with pytest.raises(ValueError, match="n_neighbors"):
+        tomato.estimate_clusters(n_neighbors=0)
+
+    np.testing.assert_array_equal(tomato.fit_predict(), labels)
+    assert tomato.simplex.num_vertices() == 6

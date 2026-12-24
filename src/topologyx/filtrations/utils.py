@@ -1,24 +1,39 @@
+from math import erf
 from typing import Any
 
 import gudhi
 import matplotlib.pyplot as plt
 import numpy as np
 
-
-def functionize(vector: np.ndarray, descriptor: tuple[float, float]) -> np.ndarray:
-    return np.vectorize(
-        lambda x: 1 if (x > descriptor[0]) and (x < descriptor[1]) else 0
-    )(vector)
+PADDING_DEVIATIONS = 3
 
 
-def _find_finite_bounds(persistence: Any) -> tuple[float, float]:
-    values = np.ma.asarray(persistence, dtype=float).compressed()
-    finite_values = values[np.isfinite(values)]
+def _read_intervals(persistence: Any) -> np.ndarray:
+    values = persistence if isinstance(persistence, np.ndarray) else list(persistence)
+    table = np.ma.asarray(values, dtype=float).filled(np.nan)
+    intervals = table[:, :2] if table.size else table.reshape(-1, 2)
 
-    if finite_values.size == 0:
-        return 0.0, 0.0
+    return intervals[~np.isnan(intervals).any(axis=1)]
 
-    return float(finite_values.min()), float(finite_values.max())
+
+def _read_finite_intervals(persistence: Any) -> np.ndarray:
+    intervals = _read_intervals(persistence)
+
+    return intervals[np.isfinite(intervals).all(axis=1)]
+
+
+def _build_grid(
+    intervals: np.ndarray, minimum: float | None, maximum: float | None, n_points: int
+) -> np.ndarray:
+    finite_values = intervals[np.isfinite(intervals)]
+
+    if minimum is None:
+        minimum = finite_values.min() if finite_values.size else 0.0
+
+    if maximum is None:
+        maximum = finite_values.max() if finite_values.size else 0.0
+
+    return np.linspace(float(minimum), float(maximum), num=n_points)
 
 
 def build_betti_curve(
@@ -27,17 +42,11 @@ def build_betti_curve(
     maximum: float | None = None,
     n_points: int = 100,
 ) -> np.ndarray:
-    if minimum is None:
-        minimum = _find_finite_bounds(persistence)[0]
+    intervals = _read_intervals(persistence)
+    grid = _build_grid(intervals, minimum, maximum, n_points)
+    births, deaths = intervals[:, :1], intervals[:, 1:]
 
-    if maximum is None:
-        maximum = _find_finite_bounds(persistence)[1]
-
-    linspace = np.linspace(minimum, maximum, num=n_points)
-
-    return np.zeros(n_points) + sum(
-        functionize(linspace, component) for component in persistence
-    )
+    return np.sum((births <= grid) & (grid < deaths), axis=0, dtype=float)
 
 
 def build_persistence_landscape(
@@ -47,19 +56,14 @@ def build_persistence_landscape(
     n_landscapes: int = 5,
     n_points: int = 100,
 ) -> np.ndarray:
-    if minimum is None:
-        minimum = _find_finite_bounds(persistence)[0]
-
-    if maximum is None:
-        maximum = _find_finite_bounds(persistence)[1]
-
+    intervals = _read_intervals(persistence)
     support = np.zeros((n_landscapes, n_points))
-    linspace = np.linspace(minimum, maximum, num=n_points)
+    grid = _build_grid(intervals, minimum, maximum, n_points)
 
-    for i, value in enumerate(linspace):
+    for i, value in enumerate(grid):
         _vector = []
 
-        for pair in persistence:
+        for pair in intervals:
             birth_radius, death_radius = pair[0], pair[1]
 
             if (death_radius + birth_radius) / 2.0 <= value <= death_radius:
@@ -77,34 +81,20 @@ def build_persistence_landscape(
     return support
 
 
-def _compute_point_weight(point: tuple[float, float], extrema: float) -> float:
-    return 0 if point[1] <= 0 else point[1] / extrema
-
-
-def _compute_gaussian_kernel(
-    point: tuple[float, float],
-    x_extremas: tuple[float, float],
-    y_extremas: tuple[float, float],
-    image_size: tuple[int, int],
-    variance: float,
+def _integrate_gaussians(
+    centers: np.ndarray, bounds: tuple[float, float], n_pixels: int, deviation: float
 ) -> np.ndarray:
-    image = np.zeros(image_size)
+    edges = np.linspace(float(bounds[0]), float(bounds[1]), num=n_pixels + 1)
+    scaled = (edges - centers[:, None]) / (deviation * np.sqrt(2))
 
-    x_linspace = np.linspace(x_extremas[0], x_extremas[1], image_size[0])
-    y_linspace = np.linspace(y_extremas[0], y_extremas[1], image_size[1])
+    return np.diff(np.vectorize(erf, otypes=[float])(scaled), axis=1) / 2
 
-    for i, x in enumerate(x_linspace):
-        for j, y in enumerate(y_linspace):
-            image[len(y_linspace) - j - 1, i] = (
-                _compute_point_weight(point, y_extremas[1])
-                * (1.0 / (2 * np.pi * variance))
-                * np.exp(
-                    -(np.square(x - point[0]) + np.square(y - point[1]))
-                    / (2 * variance)
-                )
-            )
 
-    return image
+def _pad_bounds(values: np.ndarray, deviation: float) -> tuple[float, float]:
+    rounding = PADDING_DEVIATIONS * np.spacing(np.abs(values).max())
+    margin = max(PADDING_DEVIATIONS * deviation, float(rounding))
+
+    return float(values.min()) - margin, float(values.max()) + margin
 
 
 def build_persistence_image(
@@ -114,34 +104,30 @@ def build_persistence_image(
     image_size: tuple[int, int],
     variance: float,
 ) -> np.ndarray:
-    image = np.zeros(image_size)
+    if not 0 < variance < np.inf:
+        raise ValueError("variance must be positive and finite")
 
-    if len(persistence) == 0:
-        return image
+    intervals = _read_finite_intervals(persistence)
 
-    normalized_persistence = persistence.copy()
-    normalized_persistence[:, 1] = (
-        normalized_persistence[:, 1] - np.sum(normalized_persistence, axis=1) / 2
-    )
+    if len(intervals) == 0:
+        return np.zeros(image_size)
+
+    height, width = image_size
+    deviation = float(np.sqrt(variance))
+    births, lifetimes = intervals[:, 0], intervals[:, 1] - intervals[:, 0]
+    full_weight = lifetimes.max() if y_extremas is None else y_extremas[1]
+    weights = np.clip(lifetimes / full_weight, 0, 1) if full_weight > 0 else 0
 
     if x_extremas is None:
-        x_extremas = (
-            np.min(normalized_persistence[:, 0]),
-            np.max(normalized_persistence[:, 0]),
-        )
+        x_extremas = _pad_bounds(births, deviation)
 
     if y_extremas is None:
-        y_extremas = (
-            np.min(normalized_persistence[:, 1]),
-            np.max(normalized_persistence[:, 1]),
-        )
+        y_extremas = _pad_bounds(lifetimes, deviation)
 
-    for point in normalized_persistence:
-        image += _compute_gaussian_kernel(
-            point, x_extremas, y_extremas, image_size, variance
-        )
+    columns = _integrate_gaussians(births, x_extremas, width, deviation)
+    rows = _integrate_gaussians(lifetimes, y_extremas, height, deviation)
 
-    return image
+    return ((rows.T * weights) @ columns)[::-1]
 
 
 def plot_persistences(upper_persistence: Any, lower_persistence: Any) -> None:

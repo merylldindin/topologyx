@@ -1,12 +1,14 @@
 from collections.abc import Iterator
 from enum import Enum
+from itertools import combinations
 from operator import index as require_integer
 from typing import Protocol
 
-import gudhi
 import numpy as np
 from gudhi.delaunay_complex import AlphaComplex
 from sklearn.neighbors import KDTree
+
+from topologyx.trees import OwnedSimplexTree
 
 
 class SimplexTreeProtocol(Protocol):
@@ -15,6 +17,7 @@ class SimplexTreeProtocol(Protocol):
         self, dimension: int
     ) -> list[tuple[float, float]]: ...
     def get_filtration(self) -> Iterator[tuple[list[int], float]]: ...
+    def filtration(self, simplex: list[int]) -> float: ...
     def insert(self, simplex: list[int], filtration: float = 0.0) -> bool: ...
     def set_dimension(self, dimension: int) -> None: ...
     def initialize_filtration(self) -> None: ...
@@ -56,6 +59,15 @@ def _sample_segment(p: np.ndarray, q: np.ndarray, n_divisions: int) -> np.ndarra
     return np.vstack([start + multiples * step, end])
 
 
+def _list_interior_weights(n_corners: int, n_divisions: int) -> np.ndarray:
+    cuts = [
+        (0, *cut, n_divisions)
+        for cut in combinations(range(1, n_divisions), n_corners - 1)
+    ]
+
+    return np.diff(np.reshape(cuts, (-1, n_corners + 1)), axis=1)
+
+
 class FiltrationType(Enum):
     DTM = "dtm"
     SIMPLE = "simple"
@@ -73,12 +85,14 @@ class Filtration:
         self.kd_tree = KDTree(self.vector, leaf_size=leaf_size, metric="euclidean")
 
         if use_alpha:
-            self.simplex = AlphaComplex(
-                points=self.vector.tolist()
-            ).create_simplex_tree(max_alpha_square=250.0)
+            self.simplex = OwnedSimplexTree(
+                AlphaComplex(points=self.vector.tolist()).create_simplex_tree(
+                    max_alpha_square=250.0
+                )
+            )
 
         else:
-            self.simplex = gudhi.SimplexTree()
+            self.simplex = OwnedSimplexTree()
             vector = self.vector.astype(float)
 
             if vector.shape[1] == 1:
@@ -99,9 +113,7 @@ class Filtration:
                     )[0][1:]:
                         self.simplex.insert(
                             [index, neighbor],
-                            filtration=np.mean(
-                                [-vector[index, -1], -vector[neighbor, -1]]
-                            ),
+                            filtration=max(-vector[index, -1], -vector[neighbor, -1]),
                         )
 
             else:
@@ -121,14 +133,14 @@ class Filtration:
         return self.get_density_estimate(self.vector, n_neighbors)
 
     def apply_sublevel_filtration(self, n_neighbors: int = 5) -> SimplexTreeProtocol:
-        simplex = gudhi.SimplexTree()
-        vertexes = self.get_vertexes(n_neighbors)
+        simplex = OwnedSimplexTree()
+        vertexes = [
+            max(distance, self.simplex.filtration([index]))
+            for index, distance in enumerate(self.get_vertexes(n_neighbors))
+        ]
 
-        for pair in self.simplex.get_filtration():
-            simplex.insert(
-                pair[0],
-                filtration=max(pair[1], max(vertexes[i] for i in pair[0])),
-            )
+        for vertices, _ in self.simplex.get_filtration():
+            simplex.insert(vertices, filtration=max(vertexes[i] for i in vertices))
 
         simplex.set_dimension(self.vector.shape[1])
         simplex.initialize_filtration()
@@ -172,13 +184,33 @@ class Filtration:
 
         return max(self.get_density_estimate(points, n_neighbors))
 
+    def _compute_simplex_maximum_density(
+        self,
+        tree: SimplexTreeProtocol,
+        vertices: list[int],
+        n_divisions: int,
+        n_neighbors: int,
+    ) -> float:
+        facet_maximum = max(
+            tree.filtration(list(facet))
+            for facet in combinations(vertices, len(vertices) - 1)
+        )
+        weights = _list_interior_weights(len(vertices), n_divisions)
+
+        if len(weights) == 0:
+            return facet_maximum
+
+        points = weights @ self.vector[vertices].astype(float) / float(n_divisions)
+
+        return max(facet_maximum, *self.get_density_estimate(points, n_neighbors))
+
     def apply_dtm_filtration(
         self, n_neighbors: int = 5, n_divisions: int = 5
     ) -> SimplexTreeProtocol:
         if require_integer(n_divisions) < 1:
             raise ValueError("n_divisions must be at least 1")
 
-        simplex = gudhi.SimplexTree()
+        simplex = OwnedSimplexTree()
         vertexes = self.get_vertexes(n_neighbors)
 
         for pair in self.simplex.get_filtration():
@@ -209,7 +241,12 @@ class Filtration:
                 )
 
             else:
-                raise ValueError("Dimension not supported")
+                simplex.insert(
+                    pair[0],
+                    filtration=self._compute_simplex_maximum_density(
+                        simplex, pair[0], n_divisions, n_neighbors
+                    ),
+                )
 
         simplex.set_dimension(self.vector.shape[1])
         simplex.initialize_filtration()
@@ -286,8 +323,8 @@ class Filtration:
 
 class Levels:
     def __init__(self, serie: np.ndarray) -> None:
-        self.upper_simplex = gudhi.SimplexTree()
-        self.lower_simplex = gudhi.SimplexTree()
+        self.upper_simplex = OwnedSimplexTree()
+        self.lower_simplex = OwnedSimplexTree()
         serie = _read_unmasked_array(serie).astype(float).reshape(len(serie))
 
         if np.isnan(serie).any():
