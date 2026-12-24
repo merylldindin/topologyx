@@ -53,10 +53,11 @@ def test_dtm_diagram_keeps_its_features(point_cloud: np.ndarray) -> None:
 
 def test_dtm_filtration_rejects_fractional_divisions() -> None:
     n_divisions: Any = 2.5
-    filtration = Filtration(np.array([[0.0], [6.0]]))
 
-    with pytest.raises(TypeError):
-        filtration.apply_dtm_filtration(n_neighbors=1, n_divisions=n_divisions)
+    for distance in (6.0, 1000.0):
+        filtration = Filtration(np.array([[0.0], [distance]]))
+        with pytest.raises(TypeError):
+            filtration.apply_dtm_filtration(n_neighbors=1, n_divisions=n_divisions)
 
 
 def test_dtm_triangle_samples_its_centroid() -> None:

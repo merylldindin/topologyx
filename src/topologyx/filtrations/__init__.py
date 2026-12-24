@@ -175,7 +175,7 @@ class Filtration:
     def apply_dtm_filtration(
         self, n_neighbors: int = 5, n_divisions: int = 5
     ) -> SimplexTreeProtocol:
-        if n_divisions < 1:
+        if require_integer(n_divisions) < 1:
             raise ValueError("n_divisions must be at least 1")
 
         simplex = gudhi.SimplexTree()
