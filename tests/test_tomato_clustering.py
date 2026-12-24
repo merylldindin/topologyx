@@ -1,4 +1,5 @@
 import numpy as np
+from sklearn.datasets import make_blobs
 
 from topologyx.clustering import TomatoClustering
 
@@ -150,3 +151,76 @@ def test_x_plan_unchanged_for_2d_data(simple_2d_data: np.ndarray) -> None:
     tomato = TomatoClustering(simple_2d_data)
 
     np.testing.assert_array_equal(tomato.x_plan, simple_2d_data)
+
+
+def test_fit_predict_labels_follow_input_rows() -> None:
+    offsets = np.random.default_rng(seed=0).normal(scale=0.3, size=(90, 2))
+    groups = np.arange(90) % 3
+    centers = np.array([[0, 0], [10, 0], [0, 10]])
+    tomato = TomatoClustering(centers[groups] + offsets)
+
+    labels = tomato.fit_predict(n_clusters=3)
+
+    assert len(set(labels)) == 3
+    assert len(set(zip(groups, labels))) == 3
+    for cluster in tomato.clusters:
+        assert len(set(labels[cluster])) == 1
+
+
+def test_fit_predict_gives_each_merged_cluster_one_label() -> None:
+    x, y = make_blobs(n_samples=150, random_state=42)
+    tomato = TomatoClustering(x)
+
+    labels = tomato.fit_predict()
+
+    assert len(set(labels)) == 3
+    assert len(set(zip(y, labels))) == 3
+    assert sorted(len(cluster) for cluster in tomato.clusters) == [50, 50, 50]
+
+
+def test_define_clusters_points_every_vertex_at_its_root() -> None:
+    tomato = TomatoClustering(np.random.default_rng(seed=35).normal(size=(36, 2)))
+    values = {
+        simplex[0]: -filtration
+        for simplex, filtration in tomato.simplex.get_filtration()
+        if len(simplex) == 1
+    }
+
+    union_find = tomato.define_clusters(np.asarray(list(values)), values, 6)
+
+    for pointer in union_find.pointers.values():
+        assert union_find.pointers[pointer] == pointer
+
+
+def test_fit_predict_applies_tau_without_cluster_count() -> None:
+    points = np.random.default_rng(seed=0).random(size=(150, 2))
+
+    strict = TomatoClustering(points).fit_predict(tau=0.0)
+    lenient = TomatoClustering(points).fit_predict(tau=100.0)
+
+    assert len(set(lenient)) == 1
+    assert len(set(strict)) > 1
+
+
+def test_fit_predict_applies_tau_with_cluster_count() -> None:
+    x, y = make_blobs(n_samples=120, centers=2, random_state=0)
+
+    labels = TomatoClustering(x).fit_predict(n_clusters=2, tau=1e-4)
+
+    assert len(set(labels)) == 2
+
+
+def test_fit_predict_searches_up_to_the_sample_count() -> None:
+    rows = [[20, 14], [12, 16], [-10, 14], [18, 4], [-12, -2], [10, -8], [-2, 0]]
+
+    labels = TomatoClustering(np.array(rows)).fit_predict(n_clusters=1, tau=0)
+
+    assert len(set(labels)) == 1
+
+
+def test_fit_predict_stops_when_neighbors_are_exhausted() -> None:
+    points = np.array([[0], [10], [20], [20], [30], [40]])
+
+    labels = TomatoClustering(points).fit_predict(n_clusters=1, tau=0)
+
+    assert len(labels) == len(points)

@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from enum import Enum
+from operator import index as require_integer
 from typing import Protocol
 
 import gudhi
@@ -29,6 +30,32 @@ from topologyx.filtrations.utils import (
 )
 
 
+def _read_unmasked_array(values: np.ndarray) -> np.ndarray:
+    if np.ma.is_masked(values):
+        raise ValueError("Input contains masked values")
+
+    return np.asarray(values)
+
+
+def _collect_finite_intervals(
+    persistence: list[tuple[int, tuple[float, float]]],
+) -> np.ndarray:
+    return np.asarray(
+        [[birth, death] for _, (birth, death) in persistence if death < np.inf]
+    ).reshape(-1, 2)
+
+
+def _sample_segment(p: np.ndarray, q: np.ndarray, n_divisions: int) -> np.ndarray:
+    if n_divisions < 1:
+        raise ValueError("n_divisions must be at least 1")
+
+    start, end = np.asarray(p, dtype=float), np.asarray(q, dtype=float)
+    step = (end - start) / float(n_divisions)
+    multiples = np.arange(require_integer(n_divisions))[:, None]
+
+    return np.vstack([start + multiples * step, end])
+
+
 class FiltrationType(Enum):
     DTM = "dtm"
     SIMPLE = "simple"
@@ -42,7 +69,7 @@ class Filtration:
         use_alpha: bool = True,
         leaf_size: int = 30,
     ) -> None:
-        self.vector = np.asarray(vector)
+        self.vector = _read_unmasked_array(vector)
         self.kd_tree = KDTree(self.vector, leaf_size=leaf_size, metric="euclidean")
 
         if use_alpha:
@@ -52,17 +79,20 @@ class Filtration:
 
         else:
             self.simplex = gudhi.SimplexTree()
+            vector = self.vector.astype(float)
 
             if vector.shape[1] == 1:
                 for i in np.arange(len(vector)):
-                    self.simplex.insert([i], filtration=float(vector[i, 0]))
+                    self.simplex.insert([i], filtration=vector[i, 0])
 
                 for i in np.arange(len(vector) - 1):
-                    self.simplex.insert([i, i + 1], filtration=float(vector[i, 0]))
+                    self.simplex.insert(
+                        [i, i + 1], filtration=max(vector[i : i + 2, 0])
+                    )
 
-            elif vector.shape[1] == 2:
+            elif vector.shape[1] in (2, 3):
                 for index in range(len(vector)):
-                    self.simplex.insert([index], filtration=-vector[index, 1])
+                    self.simplex.insert([index], filtration=-vector[index, -1])
 
                     for neighbor in self.kd_tree.query(
                         [vector[index, :]], 5, return_distance=False
@@ -70,21 +100,7 @@ class Filtration:
                         self.simplex.insert(
                             [index, neighbor],
                             filtration=np.mean(
-                                [-vector[index, 1], -vector[neighbor, 1]]
-                            ),
-                        )
-
-            elif vector.shape[1] == 3:
-                for index in range(len(vector)):
-                    self.simplex.insert([index], filtration=-vector[index, 2])
-
-                    for neighbor in self.kd_tree.query(
-                        [vector[index, :]], 5, return_distance=False
-                    )[0][1:]:
-                        self.simplex.insert(
-                            [index, neighbor],
-                            filtration=np.mean(
-                                [-vector[index, 2], -vector[neighbor, 2]]
+                                [-vector[index, -1], -vector[neighbor, -1]]
                             ),
                         )
 
@@ -94,6 +110,9 @@ class Filtration:
             self.simplex.initialize_filtration()
 
     def get_density_estimate(self, points: np.ndarray, n_neighbors: int) -> np.ndarray:
+        if n_neighbors < 1:
+            raise ValueError("n_neighbors must be at least 1")
+
         neighbors = self.kd_tree.query(points, n_neighbors, return_distance=True)
 
         return np.sqrt(np.sum(np.square(neighbors[0]), axis=1) / n_neighbors)
@@ -124,13 +143,7 @@ class Filtration:
         n_divisions: int,
         n_neighbors: int,
     ) -> float:
-        step = (q - p) / float(n_divisions)
-        points = np.zeros((n_divisions + 1, len(p)))
-
-        for i in range(n_divisions):
-            points[i, :] = p + i * step
-
-        points[n_divisions, :] = q
+        points = _sample_segment(p, q, n_divisions)
 
         return max(self.get_density_estimate(points, n_neighbors))
 
@@ -142,18 +155,29 @@ class Filtration:
         n_divisions: int,
         n_neighbors: int,
     ) -> float:
-        points = []
-        for alpha in range(n_divisions + 1):
-            for beta in range(n_divisions - alpha + 1):
-                gamma = n_divisions - alpha - beta
+        interior_weights = [
+            (alpha, beta, n_divisions - alpha - beta)
+            for alpha in range(1, n_divisions - 1)
+            for beta in range(1, n_divisions - alpha)
+        ]
+        corners = np.asarray([p, q, r], dtype=float)
+        points = np.concatenate(
+            [
+                _sample_segment(p, q, n_divisions),
+                _sample_segment(p, r, n_divisions),
+                _sample_segment(q, r, n_divisions),
+                np.reshape(interior_weights, (-1, 3)) @ corners / float(n_divisions),
+            ]
+        )
 
-                points.append((alpha * p + beta * q + gamma * r) / float(n_divisions))
-
-        return max(self.get_density_estimate(np.asarray(points), n_neighbors))
+        return max(self.get_density_estimate(points, n_neighbors))
 
     def apply_dtm_filtration(
         self, n_neighbors: int = 5, n_divisions: int = 5
     ) -> SimplexTreeProtocol:
+        if require_integer(n_divisions) < 1:
+            raise ValueError("n_divisions must be at least 1")
+
         simplex = gudhi.SimplexTree()
         vertexes = self.get_vertexes(n_neighbors)
 
@@ -214,7 +238,7 @@ class Filtration:
                 )
                 if interval[1] < np.inf
             ]
-        )
+        ).reshape(-1, 2)
 
     def betti_curve(
         self,
@@ -264,14 +288,22 @@ class Levels:
     def __init__(self, serie: np.ndarray) -> None:
         self.upper_simplex = gudhi.SimplexTree()
         self.lower_simplex = gudhi.SimplexTree()
+        serie = _read_unmasked_array(serie).astype(float).reshape(len(serie))
+
+        if np.isnan(serie).any():
+            raise ValueError("Input contains NaN")
 
         for index in np.arange(len(serie)):
             self.upper_simplex.insert([index], filtration=serie[index])
             self.lower_simplex.insert([index], filtration=-serie[index])
 
         for index in np.arange(len(serie) - 1):
-            self.upper_simplex.insert([index, index + 1], filtration=serie[index])
-            self.lower_simplex.insert([index, index + 1], filtration=-serie[index])
+            self.upper_simplex.insert(
+                [index, index + 1], filtration=max(serie[index : index + 2])
+            )
+            self.lower_simplex.insert(
+                [index, index + 1], filtration=-min(serie[index : index + 2])
+            )
 
         self.upper_simplex.initialize_filtration()
         self.lower_simplex.initialize_filtration()
@@ -288,23 +320,10 @@ class Levels:
         if visualize:
             plot_persistences(upper_persistence, lower_persistence)
 
-        upper_persistence = np.asarray(
-            [
-                [component[1][0], component[1][1]]
-                for component in upper_persistence
-                if component[1][1] < np.inf
-            ]
+        return (
+            _collect_finite_intervals(upper_persistence),
+            _collect_finite_intervals(lower_persistence),
         )
-
-        lower_persistence = np.asarray(
-            [
-                [component[1][0], component[1][1]]
-                for component in lower_persistence
-                if component[1][1] < np.inf
-            ]
-        )
-
-        return upper_persistence, lower_persistence
 
     def betti_curves(
         self,
