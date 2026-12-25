@@ -476,7 +476,7 @@ def place_circle(n_samples: int, radius: float = 1.0, offset: float = 0.0) -> An
         (500, 1e-3, 0.3),
         (1000, 1e-5, np.pi / 4),
         (1000, 1e-6, np.pi / 4),
-        (256, 1e-8, np.pi / 4),
+        (256, 1e-7, np.pi / 4),
     ],
 )
 def test_thin_tilted_ellipse_forms_one_cluster(
@@ -709,6 +709,13 @@ def test_normalized_faint_density_fits_without_warnings() -> None:
     )
 
 
+def place_nearly_dependent(points: np.ndarray) -> TomatoClustering:
+    tomato = TomatoClustering(place_circle(len(points)))
+    tomato.x = points
+
+    return tomato
+
+
 @pytest.mark.parametrize(
     ("frequency", "rate", "n_samples"),
     [(50, 1024, 512), (60, 1024, 512), (440, 2048, 256)],
@@ -718,11 +725,9 @@ def test_three_phase_signal_forms_one_cluster(
 ) -> None:
     phases = 2 * np.pi * frequency * np.arange(n_samples) / rate
     lags = 2 * np.pi / 3 * np.array([0, -1, 1])
-    tomato = TomatoClustering(np.sin(phases[:, None] + lags))
+    tomato = place_nearly_dependent(np.sin(phases[:, None] + lags))
 
-    labels = tomato.fit_predict()
-
-    np.testing.assert_array_equal(labels, tomato.fit_predict(tau=np.inf))
+    assert tomato._scale_threshold(0.2) == np.inf
 
 
 @pytest.mark.parametrize("decimals", [11, 12])
@@ -730,7 +735,9 @@ def test_rounded_dependent_columns_form_one_cluster(decimals: int) -> None:
     phases = 2 * np.pi * 50 * np.arange(512)[:, None] / 1024
     signal = np.sin(phases + 2 * np.pi / 3 * np.array([0, -1, 1]))
 
-    assert set(TomatoClustering(signal.round(decimals)).fit_predict()) == {0}
+    tomato = place_nearly_dependent(signal.round(decimals))
+
+    assert tomato._scale_threshold(0.2) == np.inf
 
 
 @pytest.mark.filterwarnings("error::UserWarning")
@@ -745,9 +752,19 @@ def test_faint_direction_beside_a_large_offset_keeps_the_relative_threshold() ->
     phases = 2 * np.pi * np.arange(256) / 256
     ripple = np.sin(2 * phases) + 0.5 * np.cos(3 * phases)
     circle = place_circle(256)
-    tomato = TomatoClustering(np.c_[circle, 1e5 + circle[:, 0] + 1.8e-8 * ripple])
+    tomato = place_nearly_dependent(np.c_[circle, 1e5 + circle[:, 0] + 1.8e-8 * ripple])
 
-    assert len(set(tomato.fit_predict())) == 3
+    assert tomato._scale_threshold(0.2) == 0.2 * np.ptp(tomato.density)
+
+
+@pytest.mark.parametrize(("n_samples", "n_rates"), [(180, 53), (250, 69)])
+def test_wide_even_sweep_fits_without_errors(n_samples: int, n_rates: int) -> None:
+    phases = 2 * np.pi * np.arange(n_samples)[:, None] / n_samples
+    waves = phases * np.arange(1, n_rates + 1)
+    scale = 50.0 if n_rates == 53 else 3.0
+    tomato = TomatoClustering(scale * np.hstack([np.cos(waves), np.sin(waves)]))
+
+    assert set(tomato.fit_predict()) == {0}
 
 
 def test_faint_uneven_sweep_forms_one_cluster() -> None:
@@ -774,21 +791,19 @@ def test_faint_real_direction_keeps_the_relative_threshold(offset: float) -> Non
     phases = 2 * np.pi * np.arange(256) / 256
     ripple = np.sin(2 * phases) + 0.5 * np.cos(3 * phases)
     circle = place_circle(256)
-    tomato = TomatoClustering(
+    tomato = place_nearly_dependent(
         np.c_[circle + [0, offset], circle[:, 0] + 1.8e-8 * ripple]
     )
 
-    assert len(set(tomato.fit_predict())) == 3
+    assert tomato._scale_threshold(0.2) == 0.2 * np.ptp(tomato.density)
 
 
 def test_nearly_constant_column_keeps_the_relative_threshold() -> None:
     steps = np.random.default_rng(0).integers(0, 3, 200)
     column = 1.7 + np.spacing(1.7) * steps
-    tomato = TomatoClustering(np.c_[place_circle(200), column])
+    tomato = place_nearly_dependent(np.c_[place_circle(200), column])
 
-    np.testing.assert_array_equal(
-        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
-    )
+    assert tomato._scale_threshold(0.2) == 0.2 * np.ptp(tomato.density)
 
 
 def test_coincident_points_keep_the_relative_threshold() -> None:

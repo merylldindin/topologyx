@@ -5,6 +5,7 @@ from operator import index as require_integer
 from typing import Any
 
 import numpy as np
+from scipy.linalg import svd
 from scipy.stats import gaussian_kde as kde
 from sklearn.datasets import make_blobs, make_circles, make_moons
 from sklearn.decomposition import PCA
@@ -32,7 +33,7 @@ def _whiten_rows(points: np.ndarray) -> np.ndarray:
     rounding = ROUNDING_STEPS * epsilon * np.abs(points).max(axis=0) / spans
     centered = (points - points[0]) / spans
     centered -= centered.mean(axis=0)
-    rows, spreads, axes = np.linalg.svd(centered, full_matrices=False)
+    rows, spreads, axes = svd(centered, full_matrices=False, lapack_driver="gesvd")
     noise = np.sqrt(len(points)) * np.linalg.norm(axes * rounding, axis=1)
     faintest, faint = np.sqrt([NEGLIGIBLE_SHARE * epsilon, epsilon]) * spreads[0]
 
