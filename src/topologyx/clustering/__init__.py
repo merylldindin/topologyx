@@ -1,10 +1,12 @@
 import warnings
 from collections.abc import Mapping
+from contextlib import suppress
 from enum import Enum
 from operator import index as require_integer
 from typing import Any
 
 import numpy as np
+from scipy.linalg import LinAlgError, svd
 from scipy.stats import gaussian_kde as kde
 from sklearn.datasets import make_blobs, make_circles, make_moons
 from sklearn.decomposition import PCA
@@ -15,12 +17,110 @@ from topologyx.clustering.unionfind import UnionFind
 from topologyx.clustering.utils import plot_clusters, plot_density, plot_persistence
 from topologyx.trees import OwnedSimplexTree
 
+EXTREME_SLACK = 4
 NEGLIGIBLE_SHARE = 1e-6
+PROFILE_BLOCK = 1 << 20
+ROUNDING_STEPS = 64
 
 
 def _require_plottable_columns(points: np.ndarray) -> None:
     if points.shape[1] < 2:
         raise ValueError("visualize needs data with at least two columns")
+
+
+def _reject_missing_density(density: Any) -> None:
+    values = np.ma.asarray(density, dtype=float)
+
+    if np.ma.count(values) == 0 or np.isnan(values).any():
+        raise ValueError("the density must have an unmasked value and no NaN values")
+
+
+def _reject_undefined_density(density: Any) -> None:
+    if np.ma.is_masked(density):
+        raise ValueError("the estimated density must not contain masked values")
+
+    _reject_missing_density(density)
+
+
+def _decompose_rows(centered: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    with suppress(LinAlgError):
+        rows, spreads, axes = svd(centered, full_matrices=False)
+
+        if np.allclose(rows.T @ rows, np.eye(rows.shape[1])):
+            return rows, spreads, axes
+
+    return svd(centered, full_matrices=False, lapack_driver="gesvd")
+
+
+def _whiten_rows(points: np.ndarray) -> np.ndarray:
+    spans = np.ptp(points, axis=0)
+    spans[spans == 0] = 1
+    epsilon = np.finfo(float).eps
+    rounding = ROUNDING_STEPS * epsilon * np.abs(points).max(axis=0) / spans
+    centered = (points - points[0]) / spans
+    centered -= centered.mean(axis=0)
+    rows, spreads, axes = _decompose_rows(centered)
+    noise = np.sqrt(len(points)) * np.linalg.norm(axes * rounding, axis=1)
+    faintest, faint = np.sqrt([NEGLIGIBLE_SHARE * epsilon, epsilon]) * spreads[0]
+
+    return rows[:, spreads >= np.clip(noise, faintest, faint)]
+
+
+def _sort_distances(block: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    squares = (
+        np.sum(block**2, axis=1)[:, None] + np.sum(rows**2, axis=1) - 2 * block @ rows.T
+    )
+
+    kind = "stable" if rows.shape[1] == 2 else "quicksort"
+
+    return np.sort(np.sqrt(np.maximum(squares, 0)), axis=1, kind=kind)
+
+
+@np.errstate(under="ignore")
+def _scale_estimate(kernel_density: kde, points: np.ndarray) -> np.ndarray:
+    logarithms = kernel_density.logpdf(points.T)
+
+    return np.exp(logarithms - np.max(logarithms))
+
+
+def _estimate_overflows(
+    kernel_density: kde, points: np.ndarray, density: np.ndarray
+) -> bool:
+    if not np.isfinite(density).all():
+        return True
+
+    if np.any(density):
+        return False
+
+    return np.max(kernel_density.logpdf(points.T)) > np.log(np.finfo(float).max)
+
+
+def _allow_underflow(density: np.ndarray) -> float:
+    return len(density) * np.finfo(float).smallest_subnormal / np.max(density)
+
+
+def _match_extremes(density: np.ndarray, points: np.ndarray) -> bool:
+    extremes = points[[np.argmax(density), np.argmin(density)]]
+    ends = kde(points.T).logpdf(extremes.T)
+    lowest, highest = float(np.min(density)), float(np.max(density))
+
+    return bool(
+        np.isclose(
+            lowest / highest,
+            np.exp(ends[1] - ends[0]),
+            rtol=EXTREME_SLACK * NEGLIGIBLE_SHARE,
+            atol=EXTREME_SLACK * _allow_underflow(density),
+        )
+    )
+
+
+def _match_estimate(density: np.ndarray, points: np.ndarray) -> bool:
+    return np.allclose(
+        density / np.max(density),
+        _scale_estimate(kde(points.T), points),
+        rtol=NEGLIGIBLE_SHARE,
+        atol=_allow_underflow(density),
+    )
 
 
 class ClusterStructure(Enum):
@@ -89,6 +189,14 @@ class TomatoClustering:
         kernel_density = kde(self.x.T)
         vector_density = kernel_density(np.vstack(([*self.x.T])))
 
+        if _estimate_overflows(kernel_density, self.x, vector_density):
+            vector_density = _scale_estimate(kernel_density, self.x)
+            warnings.warn(
+                "the density overflowed and is scaled to a maximum of 1, "
+                "the scale an absolute tau is compared with",
+                stacklevel=2,
+            )
+
         if visualize:
             plot_density(self.x_plan, n_bins, vector_density)
 
@@ -109,6 +217,7 @@ class TomatoClustering:
         neighbors_by_row = self._list_neighbors(n_neighbors)
         self.n_neighbors = n_neighbors
         self.density = self.estimate_density(visualize=visualize)
+        _reject_undefined_density(self.density)
         self.simplex = OwnedSimplexTree()
 
         for index, neighbors in enumerate(neighbors_by_row):
@@ -222,39 +331,54 @@ class TomatoClustering:
 
         return set(peaks[:n_clusters]), n_neighbors
 
-    @np.errstate(under="ignore")
+    @np.errstate(divide="ignore", invalid="ignore", under="ignore")
     def _has_constant_density(self) -> bool:
         if type(self).estimate_density is not TomatoClustering.estimate_density:
             return False
 
         n_samples, n_columns = self.x.shape
 
-        if n_samples <= n_columns + 1:
+        is_flat = np.ptp(self.density) <= NEGLIGIBLE_SHARE * np.abs(self.density).max()
+
+        varies_below_zero = np.min(self.density) < 0 < np.ptp(self.density)
+
+        if n_samples <= n_columns + 1 or varies_below_zero:
             return False
 
-        peak = np.argmax(self.density)
-        points = self.x.astype(float)
-        scaled = np.linalg.solve(kde(self.x.T).cho_cov, (points - points[peak]).T).T
-        distances = np.linalg.norm(scaled, axis=1)
-        tolerance = NEGLIGIBLE_SHARE * distances.max()
-
-        if np.ptp(self.density) > tolerance * distances.max() * self.density[peak]:
+        if not (is_flat or _match_extremes(self.density, self.x)):
             return False
 
-        if np.ptp(np.linalg.norm(scaled - scaled.mean(axis=0), axis=1)) > tolerance:
+        if not self._has_even_spacing():
             return False
 
-        profile = np.sort(distances)
+        return bool(is_flat) or _match_estimate(self.density, self.x)
 
-        return all(
-            np.allclose(
-                np.sort(np.linalg.norm(scaled - point, axis=1)),
-                profile,
-                rtol=0,
-                atol=tolerance,
-            )
-            for point in scaled
-        )
+    def _has_even_spacing(self) -> bool:
+        rows = _whiten_rows(np.asarray(self.x, dtype=float))
+        radii = np.linalg.norm(rows, axis=1)
+        tolerance = NEGLIGIBLE_SHARE * np.linalg.norm(rows - rows[0], axis=1).max()
+
+        if np.ptp(radii) > tolerance:
+            return False
+
+        n_samples = len(rows)
+        lowest = np.full(n_samples, np.inf)
+        highest = np.full(n_samples, -np.inf)
+        n_blocks = min(n_samples, -(-(n_samples**2) // PROFILE_BLOCK))
+        middle = np.quantile(np.asarray(self.density), 0.5, method="nearest")
+        deviations = np.abs(self.density - middle)
+        outliers_first = rows[np.argsort(-deviations)]
+        by_angle = rows[np.argsort(np.arctan2(rows[:, 0], rows[:, -1]))]
+
+        for block in np.array_split(outliers_first, n_blocks):
+            profiles = _sort_distances(block, by_angle)
+            lowest = np.minimum(lowest, profiles.min(axis=0))
+            highest = np.maximum(highest, profiles.max(axis=0))
+
+            if np.max(highest - lowest) > tolerance:
+                return False
+
+        return True
 
     def _scale_threshold(self, tau_ratio: float) -> float:
         if tau_ratio > 0 and self._has_constant_density():
@@ -275,6 +399,7 @@ class TomatoClustering:
         if visualize:
             _require_plottable_columns(self.x)
 
+        _reject_missing_density(self.density)
         vertexes = np.argsort(-self.density, kind="stable").tolist()
         n_neighbors = require_integer(
             self.n_neighbors if n_neighbors is None else n_neighbors

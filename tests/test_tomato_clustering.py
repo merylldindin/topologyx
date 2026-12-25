@@ -1,9 +1,12 @@
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 from gudhi.clustering.tomato import Tomato
+from scipy.linalg import LinAlgError, svd
+from scipy.stats import gaussian_kde
 from sklearn.datasets import make_blobs, make_circles, make_moons
 
 from topologyx.clustering import TomatoClustering
@@ -468,11 +471,77 @@ def place_circle(n_samples: int, radius: float = 1.0, offset: float = 0.0) -> An
     return offset + radius * np.column_stack([np.cos(angles), np.sin(angles)])
 
 
-def test_thin_tilted_ellipse_forms_one_cluster() -> None:
-    tilt = np.array([[np.cos(0.3), np.sin(0.3)], [-np.sin(0.3), np.cos(0.3)]])
-    tomato = TomatoClustering(place_circle(500) * [1, 1e-3] @ tilt)
+@pytest.mark.parametrize(
+    ("n_samples", "width", "angle"),
+    [
+        (500, 1e-3, 0.3),
+        (1000, 1e-5, np.pi / 4),
+        (1000, 1e-6, np.pi / 4),
+        (256, 1e-7, np.pi / 4),
+    ],
+)
+def test_thin_tilted_ellipse_forms_one_cluster(
+    n_samples: int, width: float, angle: float
+) -> None:
+    tilt = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+    tomato = TomatoClustering(place_circle(n_samples) * [1, width] @ tilt)
 
     assert set(tomato.fit_predict()) == {0}
+
+
+def test_thin_rotated_sweep_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(192) / 192
+    waves = [wave(rate * phases) for rate in range(2, 6) for wave in (np.cos, np.sin)]
+    sweep = np.column_stack([10 * np.cos(phases), 10 * np.sin(phases), *waves])
+    rotation, _ = np.linalg.qr(np.random.default_rng(0).normal(size=(10, 10)))
+    thinned = (sweep * np.repeat([1, 5e-5], 5)) @ rotation
+
+    assert set(TomatoClustering(thinned).fit_predict()) == {0}
+
+
+def test_every_pair_of_rows_shares_one_tolerance() -> None:
+    phases = 2 * np.pi * np.arange(128) / 128
+    phases += 6.34e-7 * (np.sin(3 * phases) - 0.5 * np.sin(5 * phases))
+    tomato = TomatoClustering(np.column_stack([np.cos(phases), np.sin(phases)]))
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+@pytest.mark.parametrize("decimals", [7, 9, 12])
+def test_rounded_circle_forms_one_cluster(decimals: int) -> None:
+    circle = place_circle(1000).round(decimals)
+
+    assert set(TomatoClustering(circle).fit_predict()) == {0}
+
+
+@pytest.mark.parametrize(("shift", "shrink"), [(2.0001e-6, 0), (4e-7, 1.99e-6)])
+def test_displaced_point_stops_the_comparison_early(
+    shift: float, shrink: float
+) -> None:
+    circle = place_circle(3000)
+    circle[0] = (1 - shrink) * np.array([np.cos(shift), np.sin(shift)])
+    tomato = TomatoClustering(np.roll(circle, -20, axis=0))
+
+    with patch("numpy.sort", wraps=np.sort) as sort_calls:
+        tomato.fit_predict()
+
+    n_sorted = sum(np.size(call.args[0]) for call in sort_calls.call_args_list)
+    assert 0 < n_sorted < circle.shape[0] ** 2 / 4
+
+
+@pytest.mark.parametrize("width", [1.0, 1e-3, 1e-7])
+def test_assigned_density_keeps_the_relative_threshold(width: float) -> None:
+    tomato = TomatoClustering(place_circle(300) * [1, width])
+    tomato.density = 2 + np.cos(6 * np.pi * np.arange(300) / 300)
+
+    labels = tomato.fit_predict()
+
+    assert len(set(labels)) > 1
+    np.testing.assert_array_equal(
+        labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
 
 
 @pytest.mark.parametrize(
@@ -603,6 +672,349 @@ def test_underflowing_density_fits_without_warnings() -> None:
 
     assert tomato.density.max() == 0
     np.testing.assert_array_equal(labels, tomato.fit_predict(tau=0))
+
+
+def test_underflowing_sweep_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(400)[:, None] / 400
+    rates = np.arange(1, 181)
+    tomato = TomatoClustering(
+        np.hstack([np.cos(rates * phases), np.sin(rates * phases)]) * 100
+    )
+
+    labels = tomato.fit_predict()
+
+    assert tomato.density.max() == 0
+    assert set(labels) == {0}
+
+
+@pytest.mark.parametrize("scale", [1e6, 1e7])
+def test_normalized_faint_sweep_forms_one_cluster(scale: float) -> None:
+    phases = 2 * np.pi * np.arange(400)[:, None] / 400
+    rates = np.arange(1, 26)
+    waves = np.hstack([np.cos(rates * phases), np.sin(rates * phases)])
+    tomato = TomatoClustering(scale * waves)
+    logarithms = gaussian_kde(tomato.x.T).logpdf(tomato.x.T)
+    tomato.density = np.exp(logarithms - logarithms.max())
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_normalized_faint_density_fits_without_warnings() -> None:
+    x = np.random.default_rng(0).normal(size=(300, 80)) * 3149
+    tomato = TomatoClustering(x)
+    tomato.density = tomato.density / tomato.density.max()
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+def place_nearly_dependent(points: np.ndarray) -> TomatoClustering:
+    tomato = TomatoClustering(place_circle(len(points)))
+    tomato.x = points
+
+    return tomato
+
+
+@pytest.mark.parametrize(
+    ("frequency", "rate", "n_samples"),
+    [(50, 1024, 512), (60, 1024, 512), (440, 2048, 256)],
+)
+def test_three_phase_signal_forms_one_cluster(
+    frequency: int, rate: int, n_samples: int
+) -> None:
+    phases = 2 * np.pi * frequency * np.arange(n_samples) / rate
+    lags = 2 * np.pi / 3 * np.array([0, -1, 1])
+    tomato = place_nearly_dependent(np.sin(phases[:, None] + lags))
+
+    assert tomato._scale_threshold(0.2) == np.inf
+
+
+@pytest.mark.parametrize("decimals", [11, 12])
+def test_rounded_dependent_columns_form_one_cluster(decimals: int) -> None:
+    phases = 2 * np.pi * 50 * np.arange(512)[:, None] / 1024
+    signal = np.sin(phases + 2 * np.pi / 3 * np.array([0, -1, 1]))
+
+    tomato = place_nearly_dependent(signal.round(decimals))
+
+    assert tomato._scale_threshold(0.2) == np.inf
+
+
+@pytest.mark.filterwarnings("error::UserWarning")
+def test_masked_arrays_fit_like_plain_ones() -> None:
+    tomato = TomatoClustering(np.ma.masked_invalid(place_circle(64)))
+    tomato.density = np.ma.masked_invalid(tomato.density)
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_faint_direction_beside_a_large_offset_keeps_the_relative_threshold() -> None:
+    phases = 2 * np.pi * np.arange(256) / 256
+    ripple = np.sin(2 * phases) + 0.5 * np.cos(3 * phases)
+    circle = place_circle(256)
+    tomato = place_nearly_dependent(np.c_[circle, 1e5 + circle[:, 0] + 1.8e-8 * ripple])
+
+    assert tomato._scale_threshold(0.2) == 0.2 * np.ptp(tomato.density)
+
+
+@pytest.mark.parametrize(
+    ("n_samples", "n_rates", "scale"), [(180, 53, 50.0), (250, 69, 3.0)]
+)
+def test_wide_even_sweep_fits_without_errors(
+    n_samples: int, n_rates: int, scale: float
+) -> None:
+    phases = 2 * np.pi * np.arange(n_samples)[:, None] / n_samples
+    waves = phases * np.arange(1, n_rates + 1)
+    tomato = TomatoClustering(scale * np.hstack([np.cos(waves), np.sin(waves)]))
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_faint_uneven_sweep_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(200) / 200
+    shifted = (phases + 2e-7 * np.sin(3 * phases))[:, None] * np.arange(1, 11)
+    tomato = TomatoClustering(1e17 * np.hstack([np.cos(shifted), np.sin(shifted)]))
+    logarithms = gaussian_kde(tomato.x.T).logpdf(tomato.x.T)
+    tomato.density = np.exp(logarithms - logarithms.max())
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_overflowing_density_is_scaled_to_its_maximum() -> None:
+    x, y = make_blobs(n_samples=300, n_features=8, centers=3, random_state=0)
+    reference = TomatoClustering(x).density
+
+    with pytest.warns(UserWarning, match="overflowed"):
+        tomato = TomatoClustering(1e-45 * x)
+
+    np.testing.assert_allclose(
+        tomato.density, reference / reference.max(), rtol=1e-6, atol=1e-300
+    )
+    assert len(set(zip(y, tomato.fit_predict(n_clusters=3)))) == 3
+
+
+@pytest.mark.parametrize("estimate_value", [np.nan, 0.0])
+def test_undefined_estimate_is_replaced_by_the_scaled_one(
+    estimate_value: float,
+) -> None:
+    with patch("topologyx.clustering.kde") as estimate:
+        estimate.return_value.return_value = np.full(3, estimate_value)
+        estimate.return_value.logpdf.return_value = 1000 + np.log([1.0, 0.25, 0.75])
+
+        with pytest.warns(UserWarning, match="overflowed"):
+            tomato = TomatoClustering(np.array([0.0, 1.0, 3.0])[:, None])
+
+    np.testing.assert_allclose(tomato.density, [1.0, 0.25, 0.75])
+
+
+@pytest.mark.filterwarnings("ignore:the density overflowed")
+@pytest.mark.parametrize("shift", [0, 4e-7])
+def test_overflowing_circles_form_one_cluster_each(shift: float) -> None:
+    phases = 2 * np.pi * np.arange(200) / 200
+    phases += shift * np.sin(3 * phases)
+    circle = np.column_stack([np.cos(phases), np.sin(phases)])
+    rows = np.random.default_rng(0).permutation(400)
+
+    labels = TomatoClustering(1e-80 * np.kron(np.eye(2), circle)[rows]).fit_predict()
+
+    assert len(set(labels)) == len(set(zip(rows // 200, labels))) == 2
+
+
+UNDEFINED_DENSITIES = [
+    np.array([1.0, 2.0, np.nan, 2.0, 1.0, 1.0]),
+    np.ma.masked_values([1.0, 2.0, 3.0, 2.0, 1.0, 1.0], 3.0),
+]
+
+
+@pytest.mark.parametrize("density", UNDEFINED_DENSITIES)
+def test_undefined_custom_density_keeps_the_previous_estimate(
+    density: np.ndarray,
+) -> None:
+    estimates = [np.arange(1.0, 7.0), density]
+
+    class QueuedDensity(TomatoClustering):
+        def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
+            return estimates.pop(0)
+
+    tomato = QueuedDensity(np.arange(6.0)[:, None])
+    previous = vars(tomato).copy()
+
+    with pytest.raises(ValueError, match="NaN|masked"):
+        tomato.estimate_clusters()
+
+    assert vars(tomato).keys() == previous.keys()
+    assert all(vars(tomato)[name] is value for name, value in previous.items())
+
+
+@pytest.mark.parametrize("density", [UNDEFINED_DENSITIES[0], np.ma.masked_all(6)])
+def test_assigned_density_without_values_is_rejected(density: np.ndarray) -> None:
+    tomato = TomatoClustering(np.arange(6.0)[:, None])
+    tomato.density = density
+
+    with pytest.raises(ValueError, match="NaN"):
+        tomato.fit_predict()
+
+
+@pytest.mark.filterwarnings("error")
+def test_assigned_masked_density_keeps_the_labels() -> None:
+    rng = np.random.default_rng(0)
+    x = np.vstack([rng.normal(center, 0.5, (80, 2)) for center in (0, 5, 10)])
+    tomato = TomatoClustering(x)
+    labels = tomato.fit_predict()
+    tomato.density = np.ma.masked_less(tomato.density, np.quantile(tomato.density, 0.1))
+
+    np.testing.assert_array_equal(tomato.fit_predict(), labels)
+
+
+def test_faintly_varying_negative_scores_keep_the_relative_threshold() -> None:
+    phases = 2 * np.pi * np.arange(200) / 200
+    tomato = TomatoClustering(place_circle(200))
+    tomato.density = -5 + 1e-6 * np.cos(5 * phases)
+
+    labels = tomato.fit_predict()
+
+    assert len(set(labels)) == 5
+    np.testing.assert_array_equal(
+        labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+def test_assigned_scores_are_rejected_from_their_extremes() -> None:
+    phases = 2 * np.pi * np.arange(400) / 400
+    tomato = TomatoClustering(place_circle(400))
+    tomato.density = 2 + np.cos(5 * phases)
+
+    with patch.object(
+        gaussian_kde, "logpdf", autospec=True, side_effect=gaussian_kde.logpdf
+    ) as logpdf_calls:
+        labels = tomato.fit_predict()
+
+    assert len(set(labels)) == 5
+    assert max(call.args[1].shape[1] for call in logpdf_calls.call_args_list) == 2
+
+
+@pytest.mark.filterwarnings("error")
+def test_assigned_masked_density_on_a_circle_forms_one_cluster() -> None:
+    tomato = TomatoClustering(place_circle(200))
+    tomato.density = np.ma.masked_array(tomato.density, np.arange(200) < 5)
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_negative_scores_skip_the_even_spacing_check() -> None:
+    phases = 2 * np.pi * np.arange(200) / 200
+    tomato = TomatoClustering(place_circle(200))
+    tomato.density = -5 + np.cos(5 * phases)
+
+    with patch.object(TomatoClustering, "_has_even_spacing") as even_spacing:
+        labels = tomato.fit_predict()
+
+    even_spacing.assert_not_called()
+    assert len(set(labels)) == 5
+
+
+def test_custom_log_density_may_be_infinite() -> None:
+    class LogDensity(TomatoClustering):
+        def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
+            return np.array([1.0, 3.0, 1.0, -np.inf, 1.0, 3.0, 1.0])
+
+    tomato = LogDensity(np.arange(7.0)[:, None])
+
+    assert len(set(tomato.fit_predict(tau=1, n_neighbors=3))) == 2
+
+
+def test_subnormal_density_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(16) / 16
+    phases += 1e-6 * np.sin(3 * phases)
+    circle = np.column_stack([np.cos(phases), np.sin(phases)])
+    groups = (np.eye(128) - 1 / 128)[:, :-1]
+    x = 1311.4 * np.c_[np.tile(circle, (128, 1)), np.repeat(groups, 16, axis=0)]
+    tomato = TomatoClustering(x)
+
+    labels = tomato.fit_predict()
+
+    assert 0 < tomato.density.max() < np.finfo(float).tiny
+    assert set(labels) == {0}
+
+
+def test_blocks_never_outnumber_the_rows() -> None:
+    tomato = TomatoClustering(place_circle(257))
+
+    with patch("topologyx.clustering.PROFILE_BLOCK", 128):
+        assert set(tomato.fit_predict()) == {0}
+
+
+def _refuse_convergence(*_: Any, **__: Any) -> Any:
+    raise LinAlgError("SVD did not converge")
+
+
+def _return_distorted_rows(*args: Any, **options: Any) -> Any:
+    rows, spreads, axes = svd(*args, **options)
+
+    return rows + np.arange(len(rows))[:, None], spreads, axes
+
+
+@pytest.mark.parametrize("fail", [_refuse_convergence, _return_distorted_rows])
+def test_failed_decomposition_falls_back_to_another_driver(
+    fail: Callable[..., Any],
+) -> None:
+    tomato = TomatoClustering(place_circle(64))
+
+    def fail_by_default(*args: Any, **options: Any) -> Any:
+        return (svd if "lapack_driver" in options else fail)(*args, **options)
+
+    with patch("topologyx.clustering.svd", side_effect=fail_by_default) as svd_calls:
+        assert set(tomato.fit_predict()) == {0}
+
+    assert svd_calls.call_count == 2
+
+
+def test_large_densities_fit_without_overflow() -> None:
+    phases = 2 * np.pi * np.arange(128)[:, None] / 128 * np.array([1, 3])
+    tomato = TomatoClustering(4.8e-78 * np.hstack([np.cos(phases), np.sin(phases)]))
+    tomato.density = np.full(128, 1.05e308)
+
+    with np.errstate(over="raise"):
+        assert set(tomato.fit_predict()) == {0}
+
+
+@pytest.mark.parametrize("offset", [0, 1e7])
+def test_faint_real_direction_keeps_the_relative_threshold(offset: float) -> None:
+    phases = 2 * np.pi * np.arange(256) / 256
+    ripple = np.sin(2 * phases) + 0.5 * np.cos(3 * phases)
+    circle = place_circle(256)
+    tomato = place_nearly_dependent(
+        np.c_[circle + [0, offset], circle[:, 0] + 1.8e-8 * ripple]
+    )
+
+    assert tomato._scale_threshold(0.2) == 0.2 * np.ptp(tomato.density)
+
+
+def test_nearly_constant_column_keeps_the_relative_threshold() -> None:
+    steps = np.random.default_rng(0).integers(0, 3, 200)
+    column = 1.7 + np.spacing(1.7) * steps
+    tomato = place_nearly_dependent(np.c_[place_circle(200), column])
+
+    assert tomato._scale_threshold(0.2) == 0.2 * np.ptp(tomato.density)
+
+
+def test_coincident_points_keep_the_relative_threshold() -> None:
+    tomato = TomatoClustering(place_circle(60))
+    tomato.x = np.full((60, 2), 0.1)
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+def test_fit_predict_needs_only_public_attributes() -> None:
+    tomato = TomatoClustering(place_circle(200))
+    public = {name: value for name, value in vars(tomato).items() if name[0] != "_"}
+    vars(tomato).clear()
+    vars(tomato).update(public)
+
+    assert set(tomato.fit_predict()) == {0}
 
 
 def _stack_rounded(x: np.ndarray) -> np.ndarray:
