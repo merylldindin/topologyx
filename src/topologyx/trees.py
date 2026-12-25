@@ -15,6 +15,11 @@ class OwnedSimplexTree(gudhi.SimplexTree):
         yield from super().get_skeleton(dimension)
 
     def get_boundaries(self, simplex: list[int]) -> Iterator[tuple[list[int], float]]:
+        return self._iterate_boundaries(list(simplex))
+
+    def _iterate_boundaries(
+        self, simplex: list[int]
+    ) -> Iterator[tuple[list[int], float]]:
         yield from super().get_boundaries(simplex)
 
     def copy(self) -> "OwnedSimplexTree":

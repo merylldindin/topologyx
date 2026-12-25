@@ -87,3 +87,25 @@ def test_pickles_follow_pruning() -> None:
     clone = pickle.loads(pickle.dumps(tree))
 
     assert clone.persistence() == tree.persistence()
+
+
+def test_boundaries_read_the_simplex_when_called() -> None:
+    tree = OwnedSimplexTree()
+    tree.insert([0, 1, 2])
+    tree.insert([3, 4])
+    simplex = [0, 1, 2]
+
+    boundaries = tree.get_boundaries(simplex)
+    simplex[:] = [3, 4]
+
+    assert [face for face, _ in boundaries] == [[0, 1], [0, 2], [1, 2]]
+
+
+def test_iterators_read_the_tree_at_first_iteration() -> None:
+    tree = OwnedSimplexTree()
+    tree.insert([0, 1])
+    iterators = [tree.get_filtration(), tree.get_simplices(), tree.get_skeleton(1)]
+
+    tree.insert([1, 2])
+
+    assert [len(list(iterator)) for iterator in iterators] == [5, 5, 5]

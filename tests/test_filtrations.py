@@ -413,3 +413,14 @@ def test_descriptors_sample_single_precision_bounds_exactly() -> None:
         build_persistence_image(diagram, bounds, (0, 2), (3, 3), 1e-8),
         build_persistence_image(diagram, (1000, 1001), (0, 2), (3, 3), 1e-8),
     )
+
+
+def test_persistence_image_accepts_narrow_integer_sizes() -> None:
+    diagram = np.array([[0.0, 1.0], [0.5, 2.0]])
+    image_size: Any = (np.uint8(255), np.int8(127))
+
+    image = build_persistence_image(diagram, None, None, image_size, 1e-2)
+
+    np.testing.assert_array_equal(
+        image, build_persistence_image(diagram, None, None, (255, 127), 1e-2)
+    )
