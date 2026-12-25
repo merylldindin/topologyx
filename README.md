@@ -88,7 +88,7 @@ labels = tomato.fit_predict(n_clusters=3, visualize=True)
 
 `labels[i]` is the cluster of row `i` and indexes `tomato.clusters` and `tomato.centroids`, where each centroid is the row of the cluster's density peak.
 
-Without `n_clusters`, peaks merge when their prominence is below `tau`. When `tau` is omitted, the threshold is `tau_ratio` (0.2 by default) times the range of the estimated density. When that range is less than a millionth of what neighboring points contribute to the density, as for evenly spaced points on a circle, every connected component of the neighbor graph is one cluster.
+Without `n_clusters`, peaks merge when their prominence is below `tau`. When `tau` is omitted, the threshold is `tau_ratio` (0.2 by default) times the range of the estimated density. When the points are evenly spaced, as on a circle, that range is only rounding noise: if every point sees the others at the same distances, to within a millionth, every connected component of the neighbor graph is one cluster.
 
 ### Methods and Approximations
 

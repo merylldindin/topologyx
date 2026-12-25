@@ -619,6 +619,21 @@ def test_rounded_row_copies_keep_the_relative_threshold() -> None:
     assert adjusted_rand_score(np.tile(y, 2), labels) > 0.9
 
 
+def test_flagged_row_pairs_keep_the_relative_threshold() -> None:
+    x, y = make_blobs(
+        n_samples=400,
+        n_features=60,
+        centers=3,
+        center_box=(-1.2, 1.2),
+        random_state=10,
+    )
+    flags = np.repeat([0.0, 1.0], 400)
+
+    labels = TomatoClustering(np.c_[np.vstack([x, x]), flags]).fit_predict()
+
+    assert adjusted_rand_score(np.tile(y, 2), labels) > 0.9
+
+
 def test_large_densities_keep_distinct_clusters() -> None:
     generator = np.random.default_rng(76)
     x = np.vstack(
