@@ -3,7 +3,7 @@ from typing import Any
 import numpy as np
 import pytest
 from gudhi.clustering.tomato import Tomato
-from sklearn.datasets import make_blobs, make_moons
+from sklearn.datasets import make_blobs, make_circles, make_moons
 
 from topologyx.clustering import TomatoClustering
 
@@ -409,8 +409,12 @@ def test_widening_accepts_narrow_integers() -> None:
     n_neighbors: Any = np.int8(64)
     x = np.concatenate([np.arange(70.0), 1000 + np.arange(70.0)])[:, None]
 
+    tomato = TomatoClustering(x)
+
     with pytest.warns(UserWarning, match="widened to 71"):
-        TomatoClustering(x).fit_predict(n_clusters=1, n_neighbors=n_neighbors)
+        tomato.fit_predict(n_clusters=1, n_neighbors=n_neighbors)
+
+    assert tomato.fitted_neighbors == 71
 
 
 def test_rejected_estimate_keeps_the_previous_one() -> None:
@@ -422,3 +426,124 @@ def test_rejected_estimate_keeps_the_previous_one() -> None:
 
     np.testing.assert_array_equal(tomato.fit_predict(), labels)
     assert tomato.simplex.num_vertices() == 6
+
+
+@pytest.mark.parametrize("plot", ["plot_density", "plot_persistence"])
+def test_failed_plot_keeps_the_previous_estimate(
+    monkeypatch: pytest.MonkeyPatch, simple_2d_data: np.ndarray, plot: str
+) -> None:
+    def refuse_display(*_: Any) -> None:
+        raise RuntimeError("no display")
+
+    tomato = TomatoClustering(simple_2d_data)
+    previous = vars(tomato).copy()
+    monkeypatch.setattr("topologyx.clustering.plot_density", lambda *_: None)
+    monkeypatch.setattr(f"topologyx.clustering.{plot}", refuse_display)
+
+    with pytest.raises(RuntimeError, match="no display"):
+        tomato.estimate_clusters(n_neighbors=3, visualize=True)
+
+    assert all(vars(tomato)[name] is value for name, value in previous.items())
+
+
+def test_one_column_data_rejects_plots() -> None:
+    tomato = TomatoClustering(np.arange(6.0)[:, None])
+    tomato.fit_predict()
+    previous = vars(tomato).copy()
+
+    with pytest.raises(ValueError, match="two columns"):
+        tomato.estimate_density(visualize=True)
+    with pytest.raises(ValueError, match="two columns"):
+        tomato.estimate_clusters(n_neighbors=1, visualize=True)
+    with pytest.raises(ValueError, match="two columns"):
+        tomato.fit_predict(n_neighbors=1, visualize=True)
+
+    assert all(vars(tomato)[name] is value for name, value in previous.items())
+
+
+def place_circle(n_samples: int, radius: float = 1.0, offset: float = 0.0) -> Any:
+    angles = 2 * np.pi * np.arange(n_samples) / n_samples
+    return offset + radius * np.column_stack([np.cos(angles), np.sin(angles)])
+
+
+@pytest.mark.parametrize(
+    ("n_samples", "radius", "offset"),
+    [
+        (50, 1.0, 0.0),
+        (500, 1.0, 0.0),
+        (1500, 1.0, 0.0),
+        (500, 1e-100, 0.0),
+        (500, 1e100, 0.0),
+        (500, 1.0, 1e3),
+        (500, 1.0, 1e9),
+    ],
+)
+def test_constant_density_forms_one_cluster(
+    n_samples: int, radius: float, offset: float
+) -> None:
+    tomato = TomatoClustering(place_circle(n_samples, radius, offset))
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_constant_density_keeps_separate_components() -> None:
+    circle = place_circle(200)
+    blank = np.zeros_like(circle)
+    planes = np.vstack([np.hstack([circle, blank]), np.hstack([blank, circle])])
+
+    labels = TomatoClustering(planes + 1e4).fit_predict()
+
+    assert label_by_first_row(labels) == [0] * 200 + [200] * 200
+
+
+def test_concentric_circles_stay_two_clusters() -> None:
+    x, y = make_circles(n_samples=500, factor=0.5, noise=None)
+
+    labels = TomatoClustering(x).fit_predict()
+
+    assert len(set(labels)) == len(set(zip(y, labels))) == 2
+
+
+def test_measurable_density_keeps_the_relative_threshold() -> None:
+    noise = np.random.default_rng(1).normal(scale=1e-9, size=(500, 2))
+    tomato = TomatoClustering(place_circle(500) + noise)
+
+    labels = tomato.fit_predict()
+
+    np.testing.assert_array_equal(
+        labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+    assert len(set(labels)) > 1
+
+
+def test_constant_density_leaves_explicit_controls_alone() -> None:
+    tomato = TomatoClustering(np.array([0.0, 1.0, 3.0])[:, None])
+    tomato.density = np.array([1.0, 1.0 - 2**-53, 1.0])
+
+    assert len(set(tomato.fit_predict(n_neighbors=2))) == 1
+    assert len(set(tomato.fit_predict(n_neighbors=2, tau_ratio=0))) == 2
+    assert len(set(tomato.fit_predict(n_neighbors=2, tau=0))) == 2
+    assert len(set(tomato.fit_predict(n_neighbors=2, n_clusters=2))) == 2
+
+
+class SingularClustering(TomatoClustering):
+    def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
+        return np.linspace(1, 2, len(self.x))
+
+
+def test_custom_density_allows_singular_data() -> None:
+    line = np.repeat(np.arange(12.0)[:, None], 2, axis=1)
+
+    assert set(SingularClustering(line).fit_predict()) == {0}
+
+
+def test_peak_with_prominence_equal_to_tau_survives() -> None:
+    tomato = TomatoClustering(np.array([0.0, 1.0, 3.0])[:, None])
+    tomato.density = np.array([3.0, 1.0, 2.0])
+    vertexes, densities = np.array([0, 2, 1]), dict(enumerate(tomato.density))
+
+    for tau, n_clusters in ((1.0, 2), (float(np.nextafter(1.0, 2.0)), 1)):
+        groups = tomato.define_clusters(vertexes, densities, 2, tau=tau)
+
+        assert len({groups.find(row) for row in range(3)}) == n_clusters
+        assert len(set(tomato.fit_predict(n_neighbors=2, tau=tau))) == n_clusters
