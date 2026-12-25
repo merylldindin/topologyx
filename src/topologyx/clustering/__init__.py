@@ -232,7 +232,7 @@ class TomatoClustering:
         if n_samples <= n_columns + 1:
             return False
 
-        peak, lowest = np.argmax(self.density), np.argmin(self.density)
+        peak = np.argmax(self.density)
         points = self.x.astype(float)
         scaled = np.linalg.solve(kde(self.x.T).cho_cov, (points - points[peak]).T).T
         distances = np.linalg.norm(scaled, axis=1)
@@ -244,14 +244,16 @@ class TomatoClustering:
         if np.ptp(np.linalg.norm(scaled - scaled.mean(axis=0), axis=1)) > tolerance:
             return False
 
+        profile = np.sort(distances)
+
         return all(
             np.allclose(
-                np.sort(np.linalg.norm(scaled - scaled[row], axis=1)),
-                np.sort(distances),
+                np.sort(np.linalg.norm(scaled - point, axis=1)),
+                profile,
                 rtol=0,
                 atol=tolerance,
             )
-            for row in (lowest, np.argmax(distances))
+            for point in scaled
         )
 
     def _scale_threshold(self, tau_ratio: float) -> float:

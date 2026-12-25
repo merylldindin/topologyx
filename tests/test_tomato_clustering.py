@@ -642,6 +642,25 @@ def test_arranged_rows_keep_the_relative_threshold(
     )
 
 
+def test_tied_densities_with_unequal_distances_keep_the_relative_threshold() -> None:
+    generator = np.random.default_rng(10)
+    amplitudes = np.r_[30.0, np.ones(27)]
+
+    def sweep_phases(is_shifted: bool) -> np.ndarray:
+        rates = np.r_[1, generator.choice(np.arange(3, 64, 2), 27, replace=False)]
+        shifts = np.r_[0.0, generator.uniform(0, 2 * np.pi, 27)] if is_shifted else 0
+        angles = 2 * np.pi / 128 * np.arange(128)[:, None] * rates + shifts
+
+        return np.c_[amplitudes * np.cos(angles), amplitudes * np.sin(angles)]
+
+    tomato = TomatoClustering(np.vstack([sweep_phases(False), sweep_phases(True)]))
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(),
+        tomato.fit_predict(tau=0.2 * np.ptp(tomato.density)),
+    )
+
+
 def test_distant_thin_ellipse_forms_one_cluster() -> None:
     angles = 2 * np.pi * np.arange(500) / 500
     rotation = np.array([[1, 1], [-1, 1]]) / np.sqrt(2)
