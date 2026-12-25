@@ -543,6 +543,30 @@ def test_tiny_density_range_still_separates_clusters() -> None:
     assert adjusted_rand_score(y, labels) > 0.99
 
 
+def test_singular_recomputation_keeps_the_relative_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reject_covariance(_: np.ndarray) -> None:
+        raise np.linalg.LinAlgError("singular")
+
+    tomato = TomatoClustering(place_circle(500))
+    monkeypatch.setattr("topologyx.clustering.kde", reject_covariance)
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_underflowing_density_fits_without_warnings() -> None:
+    tomato = TomatoClustering(np.random.default_rng(0).normal(size=(300, 256)) * 20)
+
+    labels = tomato.fit_predict()
+
+    assert tomato.density.max() == 0
+    np.testing.assert_array_equal(labels, tomato.fit_predict(tau=0))
+
+
 class NeighborDensity(TomatoClustering):
     def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
         distances, _ = self.kd_tree.query(self.x, self.n_neighbors)
