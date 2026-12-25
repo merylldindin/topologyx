@@ -27,6 +27,11 @@ def _require_plottable_columns(points: np.ndarray) -> None:
         raise ValueError("visualize needs data with at least two columns")
 
 
+def _reject_undefined_density(density: Any) -> None:
+    if np.ma.is_masked(density) or np.isnan(np.asarray(density, dtype=float)).any():
+        raise ValueError("the density must not contain NaN or masked values")
+
+
 def _decompose_rows(centered: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     with suppress(LinAlgError):
         rows, spreads, axes = svd(centered, full_matrices=False)
@@ -61,14 +66,20 @@ def _sort_distances(block: np.ndarray, rows: np.ndarray) -> np.ndarray:
     return np.sort(np.sqrt(np.maximum(squares, 0)), axis=1, kind=kind)
 
 
+@np.errstate(under="ignore")
+def _scale_estimate(kernel_density: kde, points: np.ndarray) -> np.ndarray:
+    logarithms = kernel_density.logpdf(points.T)
+
+    return np.exp(logarithms - np.max(logarithms))
+
+
 def _match_estimate(density: np.ndarray, points: np.ndarray) -> bool:
-    logarithms = kde(points.T).logpdf(points.T)
     highest = np.max(density)
     underflow = len(points) * np.finfo(float).smallest_subnormal
 
     return np.allclose(
         density / highest,
-        np.exp(logarithms - np.max(logarithms)),
+        _scale_estimate(kde(points.T), points),
         rtol=NEGLIGIBLE_SHARE,
         atol=underflow / highest,
     )
@@ -140,6 +151,14 @@ class TomatoClustering:
         kernel_density = kde(self.x.T)
         vector_density = kernel_density(np.vstack(([*self.x.T])))
 
+        if not np.isfinite(vector_density).all():
+            vector_density = _scale_estimate(kernel_density, self.x)
+            warnings.warn(
+                "the density overflowed and is scaled to a maximum of 1, "
+                "the scale an absolute tau is compared with",
+                stacklevel=2,
+            )
+
         if visualize:
             plot_density(self.x_plan, n_bins, vector_density)
 
@@ -160,6 +179,7 @@ class TomatoClustering:
         neighbors_by_row = self._list_neighbors(n_neighbors)
         self.n_neighbors = n_neighbors
         self.density = self.estimate_density(visualize=visualize)
+        _reject_undefined_density(self.density)
         self.simplex = OwnedSimplexTree()
 
         for index, neighbors in enumerate(neighbors_by_row):
@@ -333,6 +353,7 @@ class TomatoClustering:
         if visualize:
             _require_plottable_columns(self.x)
 
+        _reject_undefined_density(self.density)
         vertexes = np.argsort(-self.density, kind="stable").tolist()
         n_neighbors = require_integer(
             self.n_neighbors if n_neighbors is None else n_neighbors

@@ -781,6 +781,88 @@ def test_faint_uneven_sweep_forms_one_cluster() -> None:
     assert set(tomato.fit_predict()) == {0}
 
 
+def test_overflowing_density_is_scaled_to_its_maximum() -> None:
+    x, y = make_blobs(n_samples=300, n_features=8, centers=3, random_state=0)
+    reference = TomatoClustering(x).density
+
+    with pytest.warns(UserWarning, match="overflowed"):
+        tomato = TomatoClustering(1e-45 * x)
+
+    np.testing.assert_allclose(
+        tomato.density, reference / reference.max(), rtol=1e-6, atol=1e-300
+    )
+    assert len(set(zip(y, tomato.fit_predict(n_clusters=3)))) == 3
+
+
+def test_undefined_estimate_is_replaced_by_the_scaled_one() -> None:
+    with patch("topologyx.clustering.kde") as estimate:
+        estimate.return_value.return_value = np.full(3, np.nan)
+        estimate.return_value.logpdf.return_value = 1000 + np.log([1.0, 0.25, 0.75])
+
+        with pytest.warns(UserWarning, match="overflowed"):
+            tomato = TomatoClustering(np.array([0.0, 1.0, 3.0])[:, None])
+
+    np.testing.assert_allclose(tomato.density, [1.0, 0.25, 0.75])
+
+
+@pytest.mark.filterwarnings("ignore:the density overflowed")
+@pytest.mark.parametrize("shift", [0, 4e-7])
+def test_overflowing_circles_form_one_cluster_each(shift: float) -> None:
+    phases = 2 * np.pi * np.arange(200) / 200
+    phases += shift * np.sin(3 * phases)
+    circle = np.column_stack([np.cos(phases), np.sin(phases)])
+    rows = np.random.default_rng(0).permutation(400)
+
+    labels = TomatoClustering(1e-80 * np.kron(np.eye(2), circle)[rows]).fit_predict()
+
+    assert len(set(labels)) == len(set(zip(rows // 200, labels))) == 2
+
+
+UNDEFINED_DENSITIES = [
+    np.array([1.0, 2.0, np.nan, 2.0, 1.0, 1.0]),
+    np.ma.masked_values([1.0, 2.0, 3.0, 2.0, 1.0, 1.0], 3.0),
+]
+
+
+@pytest.mark.parametrize("density", UNDEFINED_DENSITIES)
+def test_undefined_custom_density_keeps_the_previous_estimate(
+    density: np.ndarray,
+) -> None:
+    estimates = [np.arange(1.0, 7.0), density]
+
+    class QueuedDensity(TomatoClustering):
+        def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
+            return estimates.pop(0)
+
+    tomato = QueuedDensity(np.arange(6.0)[:, None])
+    previous = vars(tomato).copy()
+
+    with pytest.raises(ValueError, match="NaN or masked"):
+        tomato.estimate_clusters()
+
+    assert vars(tomato).keys() == previous.keys()
+    assert all(vars(tomato)[name] is value for name, value in previous.items())
+
+
+@pytest.mark.parametrize("density", UNDEFINED_DENSITIES)
+def test_undefined_assigned_density_is_rejected(density: np.ndarray) -> None:
+    tomato = TomatoClustering(np.arange(6.0)[:, None])
+    tomato.density = density
+
+    with pytest.raises(ValueError, match="NaN or masked"):
+        tomato.fit_predict()
+
+
+def test_custom_log_density_may_be_infinite() -> None:
+    class LogDensity(TomatoClustering):
+        def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
+            return np.array([1.0, 3.0, 1.0, -np.inf, 1.0, 3.0, 1.0])
+
+    tomato = LogDensity(np.arange(7.0)[:, None])
+
+    assert len(set(tomato.fit_predict(tau=1, n_neighbors=3))) == 2
+
+
 def test_subnormal_density_forms_one_cluster() -> None:
     phases = 2 * np.pi * np.arange(16) / 16
     phases += 1e-6 * np.sin(3 * phases)
