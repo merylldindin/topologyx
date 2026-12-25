@@ -802,14 +802,24 @@ def test_blocks_never_outnumber_the_rows() -> None:
         assert set(tomato.fit_predict()) == {0}
 
 
-def test_failed_decomposition_falls_back_to_another_driver() -> None:
+def _refuse_convergence(*_: Any, **__: Any) -> Any:
+    raise LinAlgError("SVD did not converge")
+
+
+def _return_distorted_rows(*args: Any, **options: Any) -> Any:
+    rows, spreads, axes = svd(*args, **options)
+
+    return rows + np.arange(len(rows))[:, None], spreads, axes
+
+
+@pytest.mark.parametrize("fail", [_refuse_convergence, _return_distorted_rows])
+def test_failed_decomposition_falls_back_to_another_driver(
+    fail: Callable[..., Any],
+) -> None:
     tomato = TomatoClustering(place_circle(64))
 
     def fail_by_default(*args: Any, **options: Any) -> Any:
-        if "lapack_driver" not in options:
-            raise LinAlgError("SVD did not converge")
-
-        return svd(*args, **options)
+        return (svd if "lapack_driver" in options else fail)(*args, **options)
 
     with patch("topologyx.clustering.svd", side_effect=fail_by_default) as svd_calls:
         assert set(tomato.fit_predict()) == {0}

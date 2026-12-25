@@ -1,5 +1,6 @@
 import warnings
 from collections.abc import Mapping
+from contextlib import suppress
 from enum import Enum
 from operator import index as require_integer
 from typing import Any
@@ -27,10 +28,13 @@ def _require_plottable_columns(points: np.ndarray) -> None:
 
 
 def _decompose_rows(centered: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    try:
-        return svd(centered, full_matrices=False)
-    except LinAlgError:
-        return svd(centered, full_matrices=False, lapack_driver="gesvd")
+    with suppress(LinAlgError):
+        rows, spreads, axes = svd(centered, full_matrices=False)
+
+        if np.allclose(rows.T @ rows, np.eye(rows.shape[1])):
+            return rows, spreads, axes
+
+    return svd(centered, full_matrices=False, lapack_driver="gesvd")
 
 
 def _whiten_rows(points: np.ndarray) -> np.ndarray:
