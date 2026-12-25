@@ -5,7 +5,7 @@ from operator import index as require_integer
 from typing import Any
 
 import numpy as np
-from scipy.linalg import svd
+from scipy.linalg import LinAlgError, svd
 from scipy.stats import gaussian_kde as kde
 from sklearn.datasets import make_blobs, make_circles, make_moons
 from sklearn.decomposition import PCA
@@ -26,6 +26,13 @@ def _require_plottable_columns(points: np.ndarray) -> None:
         raise ValueError("visualize needs data with at least two columns")
 
 
+def _decompose_rows(centered: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    try:
+        return svd(centered, full_matrices=False)
+    except LinAlgError:
+        return svd(centered, full_matrices=False, lapack_driver="gesvd")
+
+
 def _whiten_rows(points: np.ndarray) -> np.ndarray:
     spans = np.ptp(points, axis=0)
     spans[spans == 0] = 1
@@ -33,7 +40,7 @@ def _whiten_rows(points: np.ndarray) -> np.ndarray:
     rounding = ROUNDING_STEPS * epsilon * np.abs(points).max(axis=0) / spans
     centered = (points - points[0]) / spans
     centered -= centered.mean(axis=0)
-    rows, spreads, axes = svd(centered, full_matrices=False, lapack_driver="gesvd")
+    rows, spreads, axes = _decompose_rows(centered)
     noise = np.sqrt(len(points)) * np.linalg.norm(axes * rounding, axis=1)
     faintest, faint = np.sqrt([NEGLIGIBLE_SHARE * epsilon, epsilon]) * spreads[0]
 
@@ -52,12 +59,14 @@ def _sort_distances(block: np.ndarray, rows: np.ndarray) -> np.ndarray:
 
 def _match_estimate(density: np.ndarray, points: np.ndarray) -> bool:
     logarithms = kde(points.T).logpdf(points.T)
+    highest = np.max(density)
+    underflow = len(points) * np.finfo(float).smallest_subnormal
 
     return np.allclose(
-        density / np.max(density),
+        density / highest,
         np.exp(logarithms - np.max(logarithms)),
         rtol=NEGLIGIBLE_SHARE,
-        atol=0,
+        atol=underflow / highest,
     )
 
 
@@ -285,7 +294,7 @@ class TomatoClustering:
         n_samples = len(rows)
         lowest = np.full(n_samples, np.inf)
         highest = np.full(n_samples, -np.inf)
-        n_blocks = -(-(n_samples**2) // PROFILE_BLOCK)
+        n_blocks = min(n_samples, -(-(n_samples**2) // PROFILE_BLOCK))
         middle = np.quantile(np.asarray(self.density), 0.5, method="nearest")
         deviations = np.abs(self.density - middle)
         outliers_first = rows[np.argsort(-deviations)]

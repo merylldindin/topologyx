@@ -5,6 +5,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from gudhi.clustering.tomato import Tomato
+from scipy.linalg import LinAlgError, svd
 from scipy.stats import gaussian_kde
 from sklearn.datasets import make_blobs, make_circles, make_moons
 
@@ -778,6 +779,42 @@ def test_faint_uneven_sweep_forms_one_cluster() -> None:
     tomato.density = np.exp(logarithms - logarithms.max())
 
     assert set(tomato.fit_predict()) == {0}
+
+
+def test_subnormal_density_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(16) / 16
+    phases += 1e-6 * np.sin(3 * phases)
+    circle = np.column_stack([np.cos(phases), np.sin(phases)])
+    groups = (np.eye(128) - 1 / 128)[:, :-1]
+    x = 1311.4 * np.c_[np.tile(circle, (128, 1)), np.repeat(groups, 16, axis=0)]
+    tomato = TomatoClustering(x)
+
+    labels = tomato.fit_predict()
+
+    assert 0 < tomato.density.max() < np.finfo(float).tiny
+    assert set(labels) == {0}
+
+
+def test_blocks_never_outnumber_the_rows() -> None:
+    tomato = TomatoClustering(place_circle(257))
+
+    with patch("topologyx.clustering.PROFILE_BLOCK", 128):
+        assert set(tomato.fit_predict()) == {0}
+
+
+def test_failed_decomposition_falls_back_to_another_driver() -> None:
+    tomato = TomatoClustering(place_circle(64))
+
+    def fail_by_default(*args: Any, **options: Any) -> Any:
+        if "lapack_driver" not in options:
+            raise LinAlgError("SVD did not converge")
+
+        return svd(*args, **options)
+
+    with patch("topologyx.clustering.svd", side_effect=fail_by_default) as svd_calls:
+        assert set(tomato.fit_predict()) == {0}
+
+    assert svd_calls.call_count == 2
 
 
 def test_large_densities_fit_without_overflow() -> None:
