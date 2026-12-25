@@ -27,9 +27,16 @@ def _require_plottable_columns(points: np.ndarray) -> None:
         raise ValueError("visualize needs data with at least two columns")
 
 
+def _reject_missing_density(density: Any) -> None:
+    if np.isnan(np.ma.asarray(density, dtype=float)).any():
+        raise ValueError("the density must not contain NaN values")
+
+
 def _reject_undefined_density(density: Any) -> None:
-    if np.ma.is_masked(density) or np.isnan(np.asarray(density, dtype=float)).any():
-        raise ValueError("the density must not contain NaN or masked values")
+    if np.ma.is_masked(density):
+        raise ValueError("the estimated density must not contain masked values")
+
+    _reject_missing_density(density)
 
 
 def _decompose_rows(centered: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -300,10 +307,13 @@ class TomatoClustering:
 
         n_samples, n_columns = self.x.shape
 
-        if n_samples <= n_columns + 1 or not self._has_even_spacing():
+        is_flat = np.ptp(self.density) <= NEGLIGIBLE_SHARE * np.abs(self.density).max()
+
+        if n_samples <= n_columns + 1 or not (is_flat or np.min(self.density) >= 0):
             return False
 
-        is_flat = np.ptp(self.density) <= NEGLIGIBLE_SHARE * np.abs(self.density).max()
+        if not self._has_even_spacing():
+            return False
 
         return bool(is_flat) or _match_estimate(self.density, self.x)
 
@@ -353,7 +363,7 @@ class TomatoClustering:
         if visualize:
             _require_plottable_columns(self.x)
 
-        _reject_undefined_density(self.density)
+        _reject_missing_density(self.density)
         vertexes = np.argsort(-self.density, kind="stable").tolist()
         n_neighbors = require_integer(
             self.n_neighbors if n_neighbors is None else n_neighbors

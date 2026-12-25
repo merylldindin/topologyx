@@ -837,20 +837,42 @@ def test_undefined_custom_density_keeps_the_previous_estimate(
     tomato = QueuedDensity(np.arange(6.0)[:, None])
     previous = vars(tomato).copy()
 
-    with pytest.raises(ValueError, match="NaN or masked"):
+    with pytest.raises(ValueError, match="NaN|masked"):
         tomato.estimate_clusters()
 
     assert vars(tomato).keys() == previous.keys()
     assert all(vars(tomato)[name] is value for name, value in previous.items())
 
 
-@pytest.mark.parametrize("density", UNDEFINED_DENSITIES)
-def test_undefined_assigned_density_is_rejected(density: np.ndarray) -> None:
+def test_assigned_density_with_nan_is_rejected() -> None:
     tomato = TomatoClustering(np.arange(6.0)[:, None])
-    tomato.density = density
+    tomato.density = UNDEFINED_DENSITIES[0]
 
-    with pytest.raises(ValueError, match="NaN or masked"):
+    with pytest.raises(ValueError, match="NaN"):
         tomato.fit_predict()
+
+
+@pytest.mark.filterwarnings("error")
+def test_assigned_masked_density_keeps_the_labels() -> None:
+    rng = np.random.default_rng(0)
+    x = np.vstack([rng.normal(center, 0.5, (80, 2)) for center in (0, 5, 10)])
+    tomato = TomatoClustering(x)
+    labels = tomato.fit_predict()
+    tomato.density = np.ma.masked_less(tomato.density, np.quantile(tomato.density, 0.1))
+
+    np.testing.assert_array_equal(tomato.fit_predict(), labels)
+
+
+def test_negative_scores_skip_the_even_spacing_check() -> None:
+    phases = 2 * np.pi * np.arange(200) / 200
+    tomato = TomatoClustering(place_circle(200))
+    tomato.density = -5 + np.cos(5 * phases)
+
+    with patch.object(TomatoClustering, "_has_even_spacing") as even_spacing:
+        labels = tomato.fit_predict()
+
+    even_spacing.assert_not_called()
+    assert len(set(labels)) == 5
 
 
 def test_custom_log_density_may_be_infinite() -> None:
