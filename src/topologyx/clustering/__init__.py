@@ -227,9 +227,10 @@ class TomatoClustering:
             return False
 
         deviations = np.diag(kde(self.x.T).cho_cov) * np.sqrt(2 * np.pi)
-        own_share = np.exp(-np.log(deviations).sum()) / len(self.x)
+        kernel_height = np.exp(-np.log(deviations).sum()) / len(self.x)
         peak = np.max(self.density)
-        neighbor_share = peak - own_share
+        n_copies = np.sum(np.all(self.x == self.x[np.argmax(self.density)], axis=1))
+        neighbor_share = peak - n_copies * kernel_height
 
         return bool(
             neighbor_share > NEGLIGIBLE_SHARE * peak

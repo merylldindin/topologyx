@@ -494,6 +494,24 @@ def test_constant_density_forms_one_cluster(
     assert set(tomato.fit_predict()) == {0}
 
 
+def test_repeated_rows_keep_the_relative_threshold() -> None:
+    x, _ = make_blobs(
+        n_samples=500,
+        n_features=60,
+        centers=3,
+        center_box=(-1.5, 1.5),
+        random_state=0,
+    )
+    tomato = TomatoClustering(np.vstack([x, x]))
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+    assert set(
+        TomatoClustering(np.repeat(place_circle(64), 2, axis=0)).fit_predict()
+    ) == {0}
+
+
 def test_constant_density_keeps_separate_components() -> None:
     circle = place_circle(200)
     blank = np.zeros_like(circle)
@@ -566,7 +584,7 @@ def test_nearly_dependent_columns_keep_the_relative_threshold() -> None:
         center_box=(-1.7, 1.7),
         random_state=10,
     )
-    tomato = TomatoClustering(np.column_stack([x, x.sum(axis=1).astype(np.float32)]))
+    tomato = TomatoClustering(np.column_stack([x, x.sum(axis=1).round(3)]))
 
     labels = tomato.fit_predict()
 
