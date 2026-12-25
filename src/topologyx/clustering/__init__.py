@@ -231,13 +231,24 @@ class TomatoClustering:
             return False
 
         rows = np.asarray(self.x, dtype=float)
+        spacings = epsilon * np.abs(rows).max(axis=0)
+
+        if not (spacings < NEARLY_CONSTANT_RANGE * np.ptp(rows, axis=0)).all():
+            return False
+
         correlations = np.atleast_2d(np.corrcoef(rows.T))
 
         if not np.linalg.cond(correlations) * epsilon <= NEARLY_CONSTANT_RANGE:
             return False
 
         reordered = (rows - rows.mean(axis=0))[::-1].T
-        rounding = np.ptp(kde(reordered)(reordered)[::-1] / self.density)
+
+        try:
+            recomputed = kde(reordered)(reordered)[::-1]
+        except np.linalg.LinAlgError:
+            return False
+
+        rounding = np.ptp(recomputed / self.density)
 
         return bool(
             rounding <= NEARLY_CONSTANT_RANGE

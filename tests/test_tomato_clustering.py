@@ -5,6 +5,7 @@ import pytest
 from gudhi.clustering.tomato import Tomato
 from sklearn.datasets import make_blobs, make_circles, make_moons
 from sklearn.metrics import adjusted_rand_score
+from sklearn.neighbors import KDTree
 
 from topologyx.clustering import TomatoClustering
 
@@ -558,6 +559,33 @@ def test_nearly_dependent_columns_keep_the_relative_threshold() -> None:
     assert np.ptp(tomato.density) < 1e-6 * tomato.density.max()
     np.testing.assert_array_equal(
         labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("n_spacings", [0, 1])
+def test_unresolved_column_keeps_the_relative_threshold(n_spacings: int) -> None:
+    tomato = TomatoClustering(place_circle(40))
+    column = 1.7 + n_spacings * np.spacing(1.7) * (np.arange(40) % 2)
+    tomato.x = np.column_stack([tomato.x, column])
+    tomato.kd_tree = KDTree(tomato.x)
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+def test_singular_recomputation_keeps_the_relative_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reject_covariance(_: np.ndarray) -> None:
+        raise np.linalg.LinAlgError("singular")
+
+    tomato = TomatoClustering(place_circle(500))
+    monkeypatch.setattr("topologyx.clustering.kde", reject_covariance)
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
     )
 
 
