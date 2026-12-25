@@ -27,11 +27,13 @@ def _require_plottable_columns(points: np.ndarray) -> None:
 def _whiten_rows(points: np.ndarray) -> np.ndarray:
     spans = np.ptp(points, axis=0)
     spans[spans == 0] = 1
+    epsilon = np.finfo(float).eps
+    rounding = 4 * len(spans) * epsilon * np.max(np.abs(points).max(axis=0) / spans)
     centered = (points - points[0]) / spans
     centered -= centered.mean(axis=0)
     rows, spreads, _ = np.linalg.svd(centered, full_matrices=False)
 
-    return rows[:, spreads >= np.sqrt(np.finfo(float).eps) * spreads[0]]
+    return rows[:, spreads >= min(rounding, np.sqrt(epsilon)) * spreads[0]]
 
 
 def _sort_distances(block: np.ndarray, rows: np.ndarray) -> np.ndarray:
@@ -39,7 +41,18 @@ def _sort_distances(block: np.ndarray, rows: np.ndarray) -> np.ndarray:
         np.sum(block**2, axis=1)[:, None] + np.sum(rows**2, axis=1) - 2 * block @ rows.T
     )
 
-    return np.sort(np.sqrt(np.maximum(squares, 0)), axis=1, kind="stable")
+    kind = "stable" if rows.shape[1] == 2 else "quicksort"
+
+    return np.sort(np.sqrt(np.maximum(squares, 0)), axis=1, kind=kind)
+
+
+def _share_shape(density: np.ndarray, estimate: np.ndarray) -> bool:
+    return np.allclose(
+        density / np.max(density),
+        estimate / np.max(estimate),
+        rtol=NEGLIGIBLE_SHARE,
+        atol=0,
+    )
 
 
 class ClusterStructure(Enum):
@@ -128,7 +141,6 @@ class TomatoClustering:
         neighbors_by_row = self._list_neighbors(n_neighbors)
         self.n_neighbors = n_neighbors
         self.density = self.estimate_density(visualize=visualize)
-        self._estimated_density = np.array(self.density)
         self.simplex = OwnedSimplexTree()
 
         for index, neighbors in enumerate(neighbors_by_row):
@@ -242,23 +254,21 @@ class TomatoClustering:
 
         return set(peaks[:n_clusters]), n_neighbors
 
-    @np.errstate(under="ignore")
+    @np.errstate(divide="ignore", invalid="ignore", under="ignore")
     def _has_constant_density(self) -> bool:
         if type(self).estimate_density is not TomatoClustering.estimate_density:
             return False
 
         n_samples, n_columns = self.x.shape
 
-        if n_samples <= n_columns + 1:
+        if n_samples <= n_columns + 1 or not self._has_even_spacing():
             return False
 
-        peak = np.max(self._estimated_density)
-        scale = np.max(self.density) / peak if peak else 1
-        rescaled = scale * self._estimated_density
+        is_flat = np.ptp(self.density) <= NEGLIGIBLE_SHARE * np.abs(self.density).max()
 
-        if not np.allclose(self.density, rescaled, rtol=NEGLIGIBLE_SHARE, atol=0):
-            return False
+        return bool(is_flat) or _share_shape(self.density, self.estimate_density())
 
+    def _has_even_spacing(self) -> bool:
         rows = _whiten_rows(self.x.astype(float))
         radii = np.linalg.norm(rows, axis=1)
         tolerance = NEGLIGIBLE_SHARE * np.linalg.norm(rows - rows[0], axis=1).max()
@@ -266,11 +276,12 @@ class TomatoClustering:
         if np.ptp(radii) > tolerance:
             return False
 
+        n_samples = len(rows)
         lowest = np.full(n_samples, np.inf)
         highest = np.full(n_samples, -np.inf)
         n_blocks = -(-(n_samples**2) // PROFILE_BLOCK)
-
-        outliers_first = rows[np.argsort(self.density)]
+        deviations = np.abs(self.density - np.median(self.density))
+        outliers_first = rows[np.argsort(-deviations)]
         by_angle = rows[np.argsort(np.arctan2(rows[:, 0], rows[:, -1]))]
 
         for block in np.array_split(outliers_first, n_blocks):
