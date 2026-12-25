@@ -225,25 +225,23 @@ class TomatoClustering:
         if type(self).estimate_density is not TomatoClustering.estimate_density:
             return False
 
-        peak = np.max(self.density)
+        peak, epsilon = np.max(self.density), np.finfo(float).eps
 
-        if not (peak > 0 and np.ptp(self.density) <= NEARLY_CONSTANT_RANGE * peak):
+        if not (peak > 0 and np.ptp(self.density) / peak <= NEARLY_CONSTANT_RANGE):
             return False
 
         rows = np.asarray(self.x, dtype=float)
-        reordered = (rows - rows.mean(axis=0))[::-1].T
+        correlations = np.atleast_2d(np.corrcoef(rows.T))
 
-        try:
-            recomputed = kde(reordered)(reordered)[::-1]
-        except np.linalg.LinAlgError:
+        if not np.linalg.cond(correlations) * epsilon <= NEARLY_CONSTANT_RANGE:
             return False
 
-        rounding = np.ptp(recomputed / self.density)
-        tolerance = ROUNDING_MARGIN * max(rounding, np.finfo(float).eps)
+        reordered = (rows - rows.mean(axis=0))[::-1].T
+        rounding = np.ptp(kde(reordered)(reordered)[::-1] / self.density)
 
         return bool(
             rounding <= NEARLY_CONSTANT_RANGE
-            and np.ptp(self.density) <= tolerance * peak
+            and np.ptp(self.density) / peak <= ROUNDING_MARGIN * max(rounding, epsilon)
         )
 
     def _scale_threshold(self, tau_ratio: float) -> float:

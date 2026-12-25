@@ -543,17 +543,21 @@ def test_tiny_density_range_still_separates_clusters() -> None:
     assert adjusted_rand_score(y, labels) > 0.99
 
 
-def test_singular_recomputation_keeps_the_relative_threshold(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def reject_covariance(_: np.ndarray) -> None:
-        raise np.linalg.LinAlgError("singular")
+def test_nearly_dependent_columns_keep_the_relative_threshold() -> None:
+    x, _ = make_blobs(
+        n_samples=700,
+        n_features=42,
+        centers=3,
+        center_box=(-1.7, 1.7),
+        random_state=10,
+    )
+    tomato = TomatoClustering(np.column_stack([x, x.sum(axis=1).astype(np.float32)]))
 
-    tomato = TomatoClustering(place_circle(500))
-    monkeypatch.setattr("topologyx.clustering.kde", reject_covariance)
+    labels = tomato.fit_predict()
 
+    assert np.ptp(tomato.density) < 1e-6 * tomato.density.max()
     np.testing.assert_array_equal(
-        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+        labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
     )
 
 
