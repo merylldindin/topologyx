@@ -1,0 +1,21 @@
+src/topologyx/clustering/__init__.py
+  s_18ff505ae5e85b::t_61b28a5c04518d 228,230,235-242,246
+tests/test_tomato_clustering.py
+  s_18ff505ae5e85b::t_61b28a5c04518d 546-569
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "583d143beb33957b1ae517c8bc1eb7726fecbd19",
+  "prompts": {},
+  "sessions": {
+    "s_18ff505ae5e85b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "230b4dac-7b29-4e9a-b1f0-3083597882bc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Meryll Dindin <merylldin@gmail.com>"
+    }
+  }
+}
