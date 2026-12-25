@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -468,11 +469,70 @@ def place_circle(n_samples: int, radius: float = 1.0, offset: float = 0.0) -> An
     return offset + radius * np.column_stack([np.cos(angles), np.sin(angles)])
 
 
-def test_thin_tilted_ellipse_forms_one_cluster() -> None:
-    tilt = np.array([[np.cos(0.3), np.sin(0.3)], [-np.sin(0.3), np.cos(0.3)]])
-    tomato = TomatoClustering(place_circle(500) * [1, 1e-3] @ tilt)
+@pytest.mark.parametrize(
+    ("n_samples", "width", "angle"),
+    [(500, 1e-3, 0.3), (1000, 1e-5, np.pi / 4), (1000, 1e-6, np.pi / 4)],
+)
+def test_thin_tilted_ellipse_forms_one_cluster(
+    n_samples: int, width: float, angle: float
+) -> None:
+    tilt = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+    tomato = TomatoClustering(place_circle(n_samples) * [1, width] @ tilt)
 
     assert set(tomato.fit_predict()) == {0}
+
+
+def test_thin_rotated_sweep_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(192) / 192
+    waves = [wave(rate * phases) for rate in range(2, 6) for wave in (np.cos, np.sin)]
+    sweep = np.column_stack([10 * np.cos(phases), 10 * np.sin(phases), *waves])
+    rotation, _ = np.linalg.qr(np.random.default_rng(0).normal(size=(10, 10)))
+    thinned = (sweep * np.repeat([1, 5e-5], 5)) @ rotation
+
+    assert set(TomatoClustering(thinned).fit_predict()) == {0}
+
+
+def test_every_pair_of_rows_shares_one_tolerance() -> None:
+    phases = 2 * np.pi * np.arange(128) / 128
+    phases += 6.34e-7 * (np.sin(3 * phases) - 0.5 * np.sin(5 * phases))
+    tomato = TomatoClustering(np.column_stack([np.cos(phases), np.sin(phases)]))
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(), tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+@pytest.mark.parametrize("decimals", [7, 9, 12])
+def test_rounded_circle_forms_one_cluster(decimals: int) -> None:
+    circle = place_circle(1000).round(decimals)
+
+    assert set(TomatoClustering(circle).fit_predict()) == {0}
+
+
+def test_displaced_point_stops_the_comparison_early() -> None:
+    phases = 2 * np.pi * np.arange(3000) / 3000
+    phases[0] += 2.0001e-6
+    circle = np.column_stack([np.cos(phases), np.sin(phases)])
+    tomato = TomatoClustering(np.roll(circle, -20, axis=0))
+
+    with patch("numpy.sort", wraps=np.sort) as sort_calls:
+        tomato.fit_predict()
+
+    n_sorted = sum(np.size(call.args[0]) for call in sort_calls.call_args_list)
+    assert 0 < n_sorted < circle.shape[0] ** 2 / 4
+
+
+@pytest.mark.parametrize("width", [1.0, 1e-3, 1e-7])
+def test_assigned_density_keeps_the_relative_threshold(width: float) -> None:
+    tomato = TomatoClustering(place_circle(300) * [1, width])
+    tomato.density = 2 + np.cos(6 * np.pi * np.arange(300) / 300)
+
+    labels = tomato.fit_predict()
+
+    assert len(set(labels)) > 1
+    np.testing.assert_array_equal(
+        labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
 
 
 @pytest.mark.parametrize(
@@ -603,6 +663,19 @@ def test_underflowing_density_fits_without_warnings() -> None:
 
     assert tomato.density.max() == 0
     np.testing.assert_array_equal(labels, tomato.fit_predict(tau=0))
+
+
+def test_underflowing_sweep_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(400)[:, None] / 400
+    rates = np.arange(1, 181)
+    tomato = TomatoClustering(
+        np.hstack([np.cos(rates * phases), np.sin(rates * phases)]) * 100
+    )
+
+    labels = tomato.fit_predict()
+
+    assert tomato.density.max() == 0
+    assert set(labels) == {0}
 
 
 def _stack_rounded(x: np.ndarray) -> np.ndarray:

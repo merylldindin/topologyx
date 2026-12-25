@@ -16,11 +16,30 @@ from topologyx.clustering.utils import plot_clusters, plot_density, plot_persist
 from topologyx.trees import OwnedSimplexTree
 
 NEGLIGIBLE_SHARE = 1e-6
+PROFILE_BLOCK = 1 << 20
 
 
 def _require_plottable_columns(points: np.ndarray) -> None:
     if points.shape[1] < 2:
         raise ValueError("visualize needs data with at least two columns")
+
+
+def _whiten_rows(points: np.ndarray) -> np.ndarray:
+    spans = np.ptp(points, axis=0)
+    spans[spans == 0] = 1
+    centered = (points - points[0]) / spans
+    centered -= centered.mean(axis=0)
+    rows, spreads, _ = np.linalg.svd(centered, full_matrices=False)
+
+    return rows[:, spreads >= np.sqrt(np.finfo(float).eps) * spreads[0]]
+
+
+def _sort_distances(block: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    squares = (
+        np.sum(block**2, axis=1)[:, None] + np.sum(rows**2, axis=1) - 2 * block @ rows.T
+    )
+
+    return np.sort(np.sqrt(np.maximum(squares, 0)), axis=1, kind="stable")
 
 
 class ClusterStructure(Enum):
@@ -109,6 +128,7 @@ class TomatoClustering:
         neighbors_by_row = self._list_neighbors(n_neighbors)
         self.n_neighbors = n_neighbors
         self.density = self.estimate_density(visualize=visualize)
+        self._estimated_density = np.array(self.density)
         self.simplex = OwnedSimplexTree()
 
         for index, neighbors in enumerate(neighbors_by_row):
@@ -232,29 +252,36 @@ class TomatoClustering:
         if n_samples <= n_columns + 1:
             return False
 
-        peak = np.argmax(self.density)
-        points = self.x.astype(float)
-        scaled = np.linalg.solve(kde(self.x.T).cho_cov, (points - points[peak]).T).T
-        distances = np.linalg.norm(scaled, axis=1)
-        tolerance = NEGLIGIBLE_SHARE * distances.max()
+        peak = np.max(self._estimated_density)
+        scale = np.max(self.density) / peak if peak else 1
+        rescaled = scale * self._estimated_density
 
-        if np.ptp(self.density) > tolerance * distances.max() * self.density[peak]:
+        if not np.allclose(self.density, rescaled, rtol=NEGLIGIBLE_SHARE, atol=0):
             return False
 
-        if np.ptp(np.linalg.norm(scaled - scaled.mean(axis=0), axis=1)) > tolerance:
+        rows = _whiten_rows(self.x.astype(float))
+        radii = np.linalg.norm(rows, axis=1)
+        tolerance = NEGLIGIBLE_SHARE * np.linalg.norm(rows - rows[0], axis=1).max()
+
+        if np.ptp(radii) > tolerance:
             return False
 
-        profile = np.sort(distances)
+        lowest = np.full(n_samples, np.inf)
+        highest = np.full(n_samples, -np.inf)
+        n_blocks = -(-(n_samples**2) // PROFILE_BLOCK)
 
-        return all(
-            np.allclose(
-                np.sort(np.linalg.norm(scaled - point, axis=1)),
-                profile,
-                rtol=0,
-                atol=tolerance,
-            )
-            for point in scaled
-        )
+        outliers_first = rows[np.argsort(self.density)]
+        by_angle = rows[np.argsort(np.arctan2(rows[:, 0], rows[:, -1]))]
+
+        for block in np.array_split(outliers_first, n_blocks):
+            profiles = _sort_distances(block, by_angle)
+            lowest = np.minimum(lowest, profiles.min(axis=0))
+            highest = np.maximum(highest, profiles.max(axis=0))
+
+            if np.max(highest - lowest) > tolerance:
+                return False
+
+        return True
 
     def _scale_threshold(self, tau_ratio: float) -> float:
         if tau_ratio > 0 and self._has_constant_density():
