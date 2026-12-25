@@ -227,29 +227,31 @@ class TomatoClustering:
         if type(self).estimate_density is not TomatoClustering.estimate_density:
             return False
 
-        peak = np.argmax(self.density)
+        n_samples, n_columns = self.x.shape
 
-        if np.ptp(self.density) > NEGLIGIBLE_SHARE * self.density[peak]:
+        if n_samples <= n_columns + 1:
             return False
 
+        peak, lowest = np.argmax(self.density), np.argmin(self.density)
         points = self.x.astype(float)
-        bandwidth = kde(self.x.T).cho_cov
-
-        def measure_distances(row: np.intp) -> np.ndarray:
-            offsets = np.linalg.solve(bandwidth, (points - points[row]).T)
-            return np.linalg.norm(offsets, axis=0)
-
-        distances = measure_distances(peak)
+        scaled = np.linalg.solve(kde(self.x.T).cho_cov, (points - points[peak]).T).T
+        distances = np.linalg.norm(scaled, axis=1)
         tolerance = NEGLIGIBLE_SHARE * distances.max()
+
+        if np.ptp(self.density) > tolerance * distances.max() * self.density[peak]:
+            return False
+
+        if np.ptp(np.linalg.norm(scaled - scaled.mean(axis=0), axis=1)) > tolerance:
+            return False
 
         return all(
             np.allclose(
-                np.sort(measure_distances(row)),
+                np.sort(np.linalg.norm(scaled - scaled[row], axis=1)),
                 np.sort(distances),
                 rtol=0,
                 atol=tolerance,
             )
-            for row in (np.argmin(self.density), np.argmax(distances))
+            for row in (lowest, np.argmax(distances))
         )
 
     def _scale_threshold(self, tau_ratio: float) -> float:

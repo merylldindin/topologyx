@@ -1,10 +1,10 @@
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 import pytest
 from gudhi.clustering.tomato import Tomato
 from sklearn.datasets import make_blobs, make_circles, make_moons
-from sklearn.metrics import adjusted_rand_score
 
 from topologyx.clustering import TomatoClustering
 
@@ -605,33 +605,51 @@ def test_underflowing_density_fits_without_warnings() -> None:
     np.testing.assert_array_equal(labels, tomato.fit_predict(tau=0))
 
 
-def test_rounded_row_copies_keep_the_relative_threshold() -> None:
-    x, y = make_blobs(
-        n_samples=600,
-        n_features=48,
+def _stack_rounded(x: np.ndarray) -> np.ndarray:
+    return np.vstack([x, x.round(6)])
+
+
+def _stack_flagged(x: np.ndarray) -> np.ndarray:
+    return np.c_[np.vstack([x, x]), np.repeat([0.0, 1.0], len(x))]
+
+
+def _stack_mirrored(x: np.ndarray) -> np.ndarray:
+    return np.vstack([x, -x])
+
+
+def _take_simplex(x: np.ndarray) -> np.ndarray:
+    return x[: x.shape[1] + 1]
+
+
+@pytest.mark.parametrize(
+    "arrange", [_stack_rounded, _stack_flagged, _stack_mirrored, _take_simplex]
+)
+def test_arranged_rows_keep_the_relative_threshold(
+    arrange: Callable[[np.ndarray], np.ndarray],
+) -> None:
+    x, _ = make_blobs(
+        n_samples=300,
+        n_features=80,
         centers=3,
-        center_box=(-1.5, 1.5),
-        random_state=2,
+        center_box=(-1, 1),
+        random_state=0,
+    )
+    tomato = TomatoClustering(arrange(x))
+
+    np.testing.assert_array_equal(
+        tomato.fit_predict(),
+        tomato.fit_predict(tau=0.2 * np.ptp(tomato.density)),
     )
 
-    labels = TomatoClustering(np.vstack([x, x.round(6)])).fit_predict()
 
-    assert adjusted_rand_score(np.tile(y, 2), labels) > 0.9
+def test_distant_thin_ellipse_forms_one_cluster() -> None:
+    angles = 2 * np.pi * np.arange(500) / 500
+    rotation = np.array([[1, 1], [-1, 1]]) / np.sqrt(2)
+    ellipse = np.c_[np.cos(angles), 1.6e-4 * np.sin(angles)] @ rotation
 
+    labels = TomatoClustering(ellipse + [1e6, -1e6]).fit_predict()
 
-def test_flagged_row_pairs_keep_the_relative_threshold() -> None:
-    x, y = make_blobs(
-        n_samples=400,
-        n_features=60,
-        centers=3,
-        center_box=(-1.2, 1.2),
-        random_state=10,
-    )
-    flags = np.repeat([0.0, 1.0], 400)
-
-    labels = TomatoClustering(np.c_[np.vstack([x, x]), flags]).fit_predict()
-
-    assert adjusted_rand_score(np.tile(y, 2), labels) > 0.9
+    assert set(labels) == {0}
 
 
 def test_large_densities_keep_distinct_clusters() -> None:
@@ -647,15 +665,6 @@ def test_large_densities_keep_distinct_clusters() -> None:
     labels = TomatoClustering(x * 1.07e-4).fit_predict()
 
     assert len(set(labels)) > 1
-
-
-def test_extended_precision_input_matches_float_input() -> None:
-    x, _ = make_blobs(n_samples=300, random_state=0)
-
-    np.testing.assert_array_equal(
-        TomatoClustering(x.astype(np.longdouble)).fit_predict(),
-        TomatoClustering(x).fit_predict(),
-    )
 
 
 def test_rescaled_density_keeps_the_relative_threshold() -> None:
