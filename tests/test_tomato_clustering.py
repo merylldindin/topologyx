@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from gudhi.clustering.tomato import Tomato
 from sklearn.datasets import make_blobs, make_circles, make_moons
+from sklearn.metrics import adjusted_rand_score
 
 from topologyx.clustering import TomatoClustering
 
@@ -517,24 +518,56 @@ def test_measurable_density_keeps_the_relative_threshold() -> None:
 
 
 def test_constant_density_leaves_explicit_controls_alone() -> None:
-    tomato = TomatoClustering(np.array([0.0, 1.0, 3.0])[:, None])
-    tomato.density = np.array([1.0, 1.0 - 2**-53, 1.0])
+    tomato = TomatoClustering(place_circle(500))
 
-    assert len(set(tomato.fit_predict(n_neighbors=2))) == 1
-    assert len(set(tomato.fit_predict(n_neighbors=2, tau_ratio=0))) == 2
-    assert len(set(tomato.fit_predict(n_neighbors=2, tau=0))) == 2
-    assert len(set(tomato.fit_predict(n_neighbors=2, n_clusters=2))) == 2
+    unmerged = tomato.fit_predict(tau_ratio=0)
+
+    np.testing.assert_array_equal(tomato.fit_predict(tau=0), unmerged)
+    assert len(set(unmerged)) > 3
+    assert len(set(tomato.fit_predict(n_clusters=3))) == 3
 
 
-class SingularClustering(TomatoClustering):
+def test_tiny_density_range_still_separates_clusters() -> None:
+    x, y = make_blobs(
+        n_samples=2000,
+        n_features=68,
+        centers=3,
+        center_box=(-1.5, 1.5),
+        random_state=0,
+    )
+    tomato = TomatoClustering(x)
+
+    labels = tomato.fit_predict()
+
+    assert np.ptp(tomato.density) < 1e-13 * tomato.density.max()
+    assert adjusted_rand_score(y, labels) > 0.99
+
+
+class NeighborDensity(TomatoClustering):
     def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
-        return np.linspace(1, 2, len(self.x))
+        distances, _ = self.kd_tree.query(self.x, self.n_neighbors)
+        return 1 / distances[:, -1]
 
 
-def test_custom_density_allows_singular_data() -> None:
-    line = np.repeat(np.arange(12.0)[:, None], 2, axis=1)
+def test_custom_density_reads_the_neighbor_tree() -> None:
+    line = np.repeat(np.cumsum(np.arange(1.0, 13.0))[:, None], 2, axis=1)
+    tomato = NeighborDensity(line)
+    six_neighbors = tomato.density
 
-    assert set(SingularClustering(line).fit_predict()) == {0}
+    tomato.estimate_clusters(n_neighbors=3)
+
+    assert (tomato.density > six_neighbors).all()
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_custom_density_keeps_the_relative_threshold() -> None:
+    class RippledDensity(TomatoClustering):
+        def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
+            return 1 + 1e-9 * np.cos(np.linspace(0, 4 * np.pi, len(self.x)))
+
+    tomato = RippledDensity(np.arange(401.0)[:, None])
+
+    assert len(set(tomato.fit_predict())) == 3
 
 
 def test_peak_with_prominence_equal_to_tau_survives() -> None:

@@ -15,6 +15,9 @@ from topologyx.clustering.unionfind import UnionFind
 from topologyx.clustering.utils import plot_clusters, plot_density, plot_persistence
 from topologyx.trees import OwnedSimplexTree
 
+NEARLY_CONSTANT_RANGE = 1e-6
+ROUNDING_MARGIN = 8
+
 
 class ClusterStructure(Enum):
     ANISOTROPY = "anisotropy"
@@ -92,37 +95,43 @@ class TomatoClustering:
         return vector_density
 
     def estimate_clusters(self, n_neighbors: int = 6, visualize: bool = False) -> None:
-        kd_tree = KDTree(self.x, metric="euclidean")
-        neighbors_by_row = self._list_neighbors(n_neighbors, kd_tree)
-        density = self.estimate_density(visualize=visualize)
-        simplex = OwnedSimplexTree()
+        previous = vars(self).copy()
+
+        try:
+            self._replace_estimate(n_neighbors, visualize)
+        except BaseException:
+            vars(self).update(previous)
+            raise
+
+    def _replace_estimate(self, n_neighbors: int, visualize: bool) -> None:
+        self.kd_tree = KDTree(self.x, metric="euclidean")
+        neighbors_by_row = self._list_neighbors(n_neighbors)
+        self.n_neighbors = n_neighbors
+        self.density = self.estimate_density(visualize=visualize)
+        self.simplex = OwnedSimplexTree()
 
         for index, neighbors in enumerate(neighbors_by_row):
-            simplex.insert([index], filtration=-density[index])
+            self.simplex.insert([index], filtration=-self.density[index])
 
             for neighbor in neighbors:
-                simplex.insert(
+                self.simplex.insert(
                     [index, neighbor],
-                    filtration=max(-density[index], -density[neighbor]),
+                    filtration=max(-self.density[index], -self.density[neighbor]),
                 )
 
-        persistence = simplex.persistence()
+        self.simplex.persistence()
 
         if visualize:
-            plot_persistence(persistence)
+            plot_persistence(self.simplex.persistence())
 
-        self.kd_tree, self.n_neighbors = kd_tree, n_neighbors
-        self.density, self.simplex = density, simplex
-
-    def _list_neighbors(
-        self, n_neighbors: int, kd_tree: KDTree | None = None
-    ) -> list[set[int]]:
+    def _list_neighbors(self, n_neighbors: int) -> list[set[int]]:
         if require_integer(n_neighbors) < 1:
             raise ValueError("n_neighbors must be at least 1")
 
         n_samples = len(self.x)
-        tree = self.kd_tree if kd_tree is None else kd_tree
-        rows = tree.query(self.x, min(n_neighbors, n_samples), return_distance=False)
+        rows = self.kd_tree.query(
+            self.x, min(n_neighbors, n_samples), return_distance=False
+        )
         neighbors: list[set[int]] = [set() for _ in range(n_samples)]
 
         for index, row in enumerate(rows):
@@ -212,23 +221,29 @@ class TomatoClustering:
 
         return set(peaks[:n_clusters]), n_neighbors
 
-    def _bound_density_rounding(self) -> float:
-        rows = np.asarray(self.x, dtype=float)
-        n_samples, n_columns = rows.shape
-        covariance = np.atleast_2d(np.cov(rows.T, bias=True))
-        squared_norms = np.einsum("ij,jk,ik->i", rows, np.linalg.pinv(covariance), rows)
-        inverse_bandwidth = n_samples ** (1 / (n_columns + 4))
-        n_roundings = n_samples + inverse_bandwidth * np.sqrt(squared_norms.max())
+    def _has_constant_density(self) -> bool:
+        if type(self).estimate_density is not TomatoClustering.estimate_density:
+            return False
 
-        return n_roundings * np.finfo(float).eps * np.max(self.density)
+        relative_range = np.ptp(self.density) / np.max(self.density)
+
+        if not relative_range <= NEARLY_CONSTANT_RANGE:
+            return False
+
+        rows = np.asarray(self.x, dtype=float)
+        reordered = (rows - rows.mean(axis=0))[::-1].T
+        rounding = np.ptp(kde(reordered)(reordered)[::-1] / self.density)
+
+        return bool(
+            rounding <= NEARLY_CONSTANT_RANGE
+            and relative_range <= ROUNDING_MARGIN * max(rounding, np.finfo(float).eps)
+        )
 
     def _scale_threshold(self, tau_ratio: float) -> float:
-        density_range = np.ptp(self.density)
-
-        if tau_ratio > 0 and density_range <= self._bound_density_rounding():
+        if tau_ratio > 0 and self._has_constant_density():
             return np.inf
 
-        return tau_ratio * density_range
+        return tau_ratio * np.ptp(self.density)
 
     def fit_predict(
         self,
