@@ -844,9 +844,10 @@ def test_undefined_custom_density_keeps_the_previous_estimate(
     assert all(vars(tomato)[name] is value for name, value in previous.items())
 
 
-def test_assigned_density_with_nan_is_rejected() -> None:
+@pytest.mark.parametrize("density", [UNDEFINED_DENSITIES[0], np.ma.masked_all(6)])
+def test_assigned_density_without_values_is_rejected(density: np.ndarray) -> None:
     tomato = TomatoClustering(np.arange(6.0)[:, None])
-    tomato.density = UNDEFINED_DENSITIES[0]
+    tomato.density = density
 
     with pytest.raises(ValueError, match="NaN"):
         tomato.fit_predict()
@@ -861,6 +862,41 @@ def test_assigned_masked_density_keeps_the_labels() -> None:
     tomato.density = np.ma.masked_less(tomato.density, np.quantile(tomato.density, 0.1))
 
     np.testing.assert_array_equal(tomato.fit_predict(), labels)
+
+
+def test_faintly_varying_negative_scores_keep_the_relative_threshold() -> None:
+    phases = 2 * np.pi * np.arange(200) / 200
+    tomato = TomatoClustering(place_circle(200))
+    tomato.density = -5 + 1e-6 * np.cos(5 * phases)
+
+    labels = tomato.fit_predict()
+
+    assert len(set(labels)) == 5
+    np.testing.assert_array_equal(
+        labels, tomato.fit_predict(tau=0.2 * np.ptp(tomato.density))
+    )
+
+
+def test_assigned_scores_are_rejected_from_their_extremes() -> None:
+    phases = 2 * np.pi * np.arange(400) / 400
+    tomato = TomatoClustering(place_circle(400))
+    tomato.density = 2 + np.cos(5 * phases)
+
+    with patch.object(
+        gaussian_kde, "logpdf", autospec=True, side_effect=gaussian_kde.logpdf
+    ) as logpdf_calls:
+        labels = tomato.fit_predict()
+
+    assert len(set(labels)) == 5
+    assert max(call.args[1].shape[1] for call in logpdf_calls.call_args_list) == 2
+
+
+@pytest.mark.filterwarnings("error")
+def test_assigned_masked_density_on_a_circle_forms_one_cluster() -> None:
+    tomato = TomatoClustering(place_circle(200))
+    tomato.density = np.ma.masked_array(tomato.density, np.arange(200) < 5)
+
+    assert set(tomato.fit_predict()) == {0}
 
 
 def test_negative_scores_skip_the_even_spacing_check() -> None:

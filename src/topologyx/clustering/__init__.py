@@ -17,6 +17,7 @@ from topologyx.clustering.unionfind import UnionFind
 from topologyx.clustering.utils import plot_clusters, plot_density, plot_persistence
 from topologyx.trees import OwnedSimplexTree
 
+EXTREME_SLACK = 4
 NEGLIGIBLE_SHARE = 1e-6
 PROFILE_BLOCK = 1 << 20
 ROUNDING_STEPS = 64
@@ -28,8 +29,10 @@ def _require_plottable_columns(points: np.ndarray) -> None:
 
 
 def _reject_missing_density(density: Any) -> None:
-    if np.isnan(np.ma.asarray(density, dtype=float)).any():
-        raise ValueError("the density must not contain NaN values")
+    values = np.ma.asarray(density, dtype=float)
+
+    if np.ma.count(values) == 0 or np.isnan(values).any():
+        raise ValueError("the density must have an unmasked value and no NaN values")
 
 
 def _reject_undefined_density(density: Any) -> None:
@@ -80,15 +83,31 @@ def _scale_estimate(kernel_density: kde, points: np.ndarray) -> np.ndarray:
     return np.exp(logarithms - np.max(logarithms))
 
 
-def _match_estimate(density: np.ndarray, points: np.ndarray) -> bool:
-    highest = np.max(density)
-    underflow = len(points) * np.finfo(float).smallest_subnormal
+def _allow_underflow(density: np.ndarray) -> float:
+    return len(density) * np.finfo(float).smallest_subnormal / np.max(density)
 
+
+def _match_extremes(density: np.ndarray, points: np.ndarray) -> bool:
+    extremes = points[[np.argmax(density), np.argmin(density)]]
+    ends = kde(points.T).logpdf(extremes.T)
+    lowest, highest = float(np.min(density)), float(np.max(density))
+
+    return bool(
+        np.isclose(
+            lowest / highest,
+            np.exp(ends[1] - ends[0]),
+            rtol=EXTREME_SLACK * NEGLIGIBLE_SHARE,
+            atol=EXTREME_SLACK * _allow_underflow(density),
+        )
+    )
+
+
+def _match_estimate(density: np.ndarray, points: np.ndarray) -> bool:
     return np.allclose(
-        density / highest,
+        density / np.max(density),
         _scale_estimate(kde(points.T), points),
         rtol=NEGLIGIBLE_SHARE,
-        atol=underflow / highest,
+        atol=_allow_underflow(density),
     )
 
 
@@ -309,7 +328,12 @@ class TomatoClustering:
 
         is_flat = np.ptp(self.density) <= NEGLIGIBLE_SHARE * np.abs(self.density).max()
 
-        if n_samples <= n_columns + 1 or not (is_flat or np.min(self.density) >= 0):
+        varies_below_zero = np.min(self.density) < 0 < np.ptp(self.density)
+
+        if n_samples <= n_columns + 1 or varies_below_zero:
+            return False
+
+        if not (is_flat or _match_extremes(self.density, self.x)):
             return False
 
         if not self._has_even_spacing():
