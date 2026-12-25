@@ -709,11 +709,49 @@ def test_normalized_faint_density_fits_without_warnings() -> None:
     )
 
 
-def test_faint_real_direction_keeps_the_relative_threshold() -> None:
+@pytest.mark.parametrize(
+    ("frequency", "rate", "n_samples"),
+    [(50, 1024, 512), (60, 1024, 512), (440, 2048, 256)],
+)
+def test_three_phase_signal_forms_one_cluster(
+    frequency: int, rate: int, n_samples: int
+) -> None:
+    phases = 2 * np.pi * frequency * np.arange(n_samples) / rate
+    lags = 2 * np.pi / 3 * np.array([0, -1, 1])
+    tomato = TomatoClustering(np.sin(phases[:, None] + lags))
+
+    labels = tomato.fit_predict()
+
+    np.testing.assert_array_equal(labels, tomato.fit_predict(tau=np.inf))
+
+
+def test_faint_uneven_sweep_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(200) / 200
+    shifted = (phases + 2e-7 * np.sin(3 * phases))[:, None] * np.arange(1, 11)
+    tomato = TomatoClustering(1e17 * np.hstack([np.cos(shifted), np.sin(shifted)]))
+    logarithms = gaussian_kde(tomato.x.T).logpdf(tomato.x.T)
+    tomato.density = np.exp(logarithms - logarithms.max())
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_large_densities_fit_without_overflow() -> None:
+    phases = 2 * np.pi * np.arange(128)[:, None] / 128 * np.array([1, 3])
+    tomato = TomatoClustering(4.8e-78 * np.hstack([np.cos(phases), np.sin(phases)]))
+    tomato.density = np.full(128, 1.05e308)
+
+    with np.errstate(over="raise"):
+        assert set(tomato.fit_predict()) == {0}
+
+
+@pytest.mark.parametrize("offset", [0, 1e7])
+def test_faint_real_direction_keeps_the_relative_threshold(offset: float) -> None:
     phases = 2 * np.pi * np.arange(256) / 256
     ripple = np.sin(2 * phases) + 0.5 * np.cos(3 * phases)
     circle = place_circle(256)
-    tomato = TomatoClustering(np.c_[circle, circle[:, 0] + 1.8e-8 * ripple])
+    tomato = TomatoClustering(
+        np.c_[circle + [0, offset], circle[:, 0] + 1.8e-8 * ripple]
+    )
 
     assert len(set(tomato.fit_predict())) == 3
 
