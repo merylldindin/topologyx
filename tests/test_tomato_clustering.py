@@ -725,6 +725,31 @@ def test_three_phase_signal_forms_one_cluster(
     np.testing.assert_array_equal(labels, tomato.fit_predict(tau=np.inf))
 
 
+@pytest.mark.parametrize("decimals", [11, 12])
+def test_rounded_dependent_columns_form_one_cluster(decimals: int) -> None:
+    phases = 2 * np.pi * 50 * np.arange(512)[:, None] / 1024
+    signal = np.sin(phases + 2 * np.pi / 3 * np.array([0, -1, 1]))
+
+    assert set(TomatoClustering(signal.round(decimals)).fit_predict()) == {0}
+
+
+@pytest.mark.filterwarnings("error::UserWarning")
+def test_masked_arrays_fit_like_plain_ones() -> None:
+    tomato = TomatoClustering(np.ma.masked_invalid(place_circle(64)))
+    tomato.density = np.ma.masked_invalid(tomato.density)
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_faint_direction_beside_a_large_offset_keeps_the_relative_threshold() -> None:
+    phases = 2 * np.pi * np.arange(256) / 256
+    ripple = np.sin(2 * phases) + 0.5 * np.cos(3 * phases)
+    circle = place_circle(256)
+    tomato = TomatoClustering(np.c_[circle, 1e5 + circle[:, 0] + 1.8e-8 * ripple])
+
+    assert len(set(tomato.fit_predict())) == 3
+
+
 def test_faint_uneven_sweep_forms_one_cluster() -> None:
     phases = 2 * np.pi * np.arange(200) / 200
     shifted = (phases + 2e-7 * np.sin(3 * phases))[:, None] * np.arange(1, 11)

@@ -17,7 +17,7 @@ from topologyx.trees import OwnedSimplexTree
 
 NEGLIGIBLE_SHARE = 1e-6
 PROFILE_BLOCK = 1 << 20
-ROUNDING_STEPS = 1024
+ROUNDING_STEPS = 64
 
 
 def _require_plottable_columns(points: np.ndarray) -> None:
@@ -34,8 +34,9 @@ def _whiten_rows(points: np.ndarray) -> np.ndarray:
     centered -= centered.mean(axis=0)
     rows, spreads, axes = np.linalg.svd(centered, full_matrices=False)
     noise = np.sqrt(len(points)) * np.linalg.norm(axes * rounding, axis=1)
+    faintest, faint = np.sqrt([NEGLIGIBLE_SHARE * epsilon, epsilon]) * spreads[0]
 
-    return rows[:, spreads >= np.minimum(noise, np.sqrt(epsilon) * spreads[0])]
+    return rows[:, spreads >= np.clip(noise, faintest, faint)]
 
 
 def _sort_distances(block: np.ndarray, rows: np.ndarray) -> np.ndarray:
@@ -273,7 +274,7 @@ class TomatoClustering:
         return bool(is_flat) or _match_estimate(self.density, self.x)
 
     def _has_even_spacing(self) -> bool:
-        rows = _whiten_rows(self.x.astype(float))
+        rows = _whiten_rows(np.asarray(self.x, dtype=float))
         radii = np.linalg.norm(rows, axis=1)
         tolerance = NEGLIGIBLE_SHARE * np.linalg.norm(rows - rows[0], axis=1).max()
 
@@ -284,7 +285,7 @@ class TomatoClustering:
         lowest = np.full(n_samples, np.inf)
         highest = np.full(n_samples, -np.inf)
         n_blocks = -(-(n_samples**2) // PROFILE_BLOCK)
-        middle = np.quantile(self.density, 0.5, method="nearest")
+        middle = np.quantile(np.asarray(self.density), 0.5, method="nearest")
         deviations = np.abs(self.density - middle)
         outliers_first = rows[np.argsort(-deviations)]
         by_angle = rows[np.argsort(np.arctan2(rows[:, 0], rows[:, -1]))]
