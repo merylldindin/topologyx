@@ -222,20 +222,19 @@ class TomatoClustering:
 
         return set(peaks[:n_clusters]), n_neighbors
 
+    @np.errstate(under="ignore")
     def _has_constant_density(self) -> bool:
         if type(self).estimate_density is not TomatoClustering.estimate_density:
             return False
 
-        deviations = np.diag(kde(self.x.T).cho_cov) * np.sqrt(2 * np.pi)
-        kernel_height = np.exp(-np.log(deviations).sum()) / len(self.x)
         peak = np.max(self.density)
-        n_copies = np.sum(np.all(self.x == self.x[np.argmax(self.density)], axis=1))
-        neighbor_share = peak - n_copies * kernel_height
+        offsets = self.x.astype(float) - self.x[np.argmax(self.density)]
+        whitened = np.linalg.solve(kde(self.x.T).cho_cov, offsets.T)
+        kernels = np.exp(-np.sum(whitened**2, axis=0) / 2)
+        neighbor_share = peak * kernels[offsets.any(axis=1)].sum() / kernels.sum()
+        tolerance = NEGLIGIBLE_SHARE * neighbor_share
 
-        return bool(
-            neighbor_share > NEGLIGIBLE_SHARE * peak
-            and np.ptp(self.density) <= NEGLIGIBLE_SHARE * neighbor_share
-        )
+        return bool(np.spacing(peak) <= tolerance and np.ptp(self.density) <= tolerance)
 
     def _scale_threshold(self, tau_ratio: float) -> float:
         if tau_ratio > 0 and self._has_constant_density():

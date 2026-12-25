@@ -604,6 +604,42 @@ def test_underflowing_density_fits_without_warnings() -> None:
     np.testing.assert_array_equal(labels, tomato.fit_predict(tau=0))
 
 
+def test_rescaled_density_keeps_the_relative_threshold() -> None:
+    x, _ = make_blobs(
+        n_samples=700,
+        n_features=40,
+        centers=3,
+        center_box=(-1.7, 1.7),
+        random_state=10,
+    )
+    tomato = TomatoClustering(x)
+    labels = tomato.fit_predict()
+
+    tomato.density = tomato.density / tomato.density.max()
+
+    assert len(set(labels)) > 1
+    np.testing.assert_array_equal(tomato.fit_predict(), labels)
+
+
+def test_constant_density_with_faint_neighbors_forms_one_cluster() -> None:
+    phases = 2 * np.pi * np.arange(120) / 120
+    waves = [(np.sin(rate * phases), np.cos(rate * phases)) for rate in range(5, 36, 3)]
+    carrier = (10 * np.sin(phases), 10 * np.cos(phases))
+
+    tomato = TomatoClustering(np.column_stack([*carrier, *np.vstack(waves)]))
+
+    assert set(tomato.fit_predict()) == {0}
+
+
+def test_trapped_underflow_stays_inside_the_fit() -> None:
+    x = np.random.default_rng(0).normal(size=(300, 80)) * 4000
+
+    with np.errstate(under="raise"):
+        labels = TomatoClustering(x).fit_predict()
+
+    assert len(set(labels)) > 1
+
+
 class NeighborDensity(TomatoClustering):
     def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
         distances, _ = self.kd_tree.query(self.x, self.n_neighbors)
