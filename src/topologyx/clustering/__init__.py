@@ -15,8 +15,12 @@ from topologyx.clustering.unionfind import UnionFind
 from topologyx.clustering.utils import plot_clusters, plot_density, plot_persistence
 from topologyx.trees import OwnedSimplexTree
 
-NEARLY_CONSTANT_RANGE = 1e-6
-ROUNDING_MARGIN = 8
+NEGLIGIBLE_SHARE = 1e-6
+
+
+def _require_plottable_columns(points: np.ndarray) -> None:
+    if points.shape[1] < 2:
+        raise ValueError("visualize needs data with at least two columns")
 
 
 class ClusterStructure(Enum):
@@ -78,13 +82,9 @@ class TomatoClustering:
 
         self.estimate_clusters()
 
-    def _require_plottable_columns(self) -> None:
-        if self.x_plan.shape[1] < 2:
-            raise ValueError("visualize needs data with at least two columns")
-
     def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
         if visualize:
-            self._require_plottable_columns()
+            _require_plottable_columns(self.x_plan)
 
         kernel_density = kde(self.x.T)
         vector_density = kernel_density(np.vstack(([*self.x.T])))
@@ -100,6 +100,7 @@ class TomatoClustering:
         try:
             self._replace_estimate(n_neighbors, visualize)
         except BaseException:
+            vars(self).clear()
             vars(self).update(previous)
             raise
 
@@ -225,34 +226,14 @@ class TomatoClustering:
         if type(self).estimate_density is not TomatoClustering.estimate_density:
             return False
 
-        peak, epsilon = np.max(self.density), np.finfo(float).eps
-
-        if not (peak > 0 and np.ptp(self.density) / peak <= NEARLY_CONSTANT_RANGE):
-            return False
-
-        rows = np.asarray(self.x, dtype=float)
-        spacings = epsilon * np.abs(rows).max(axis=0)
-
-        if not (spacings < NEARLY_CONSTANT_RANGE * np.ptp(rows, axis=0)).all():
-            return False
-
-        correlations = np.atleast_2d(np.corrcoef(rows.T))
-
-        if not np.linalg.cond(correlations) * epsilon <= NEARLY_CONSTANT_RANGE:
-            return False
-
-        reordered = (rows - rows.mean(axis=0))[::-1].T
-
-        try:
-            recomputed = kde(reordered)(reordered)[::-1]
-        except np.linalg.LinAlgError:
-            return False
-
-        rounding = np.ptp(recomputed / self.density)
+        deviations = np.diag(kde(self.x.T).cho_cov) * np.sqrt(2 * np.pi)
+        own_share = np.exp(-np.log(deviations).sum()) / len(self.x)
+        peak = np.max(self.density)
+        neighbor_share = peak - own_share
 
         return bool(
-            rounding <= NEARLY_CONSTANT_RANGE
-            and np.ptp(self.density) / peak <= ROUNDING_MARGIN * max(rounding, epsilon)
+            neighbor_share > NEGLIGIBLE_SHARE * peak
+            and np.ptp(self.density) <= NEGLIGIBLE_SHARE * neighbor_share
         )
 
     def _scale_threshold(self, tau_ratio: float) -> float:
@@ -272,7 +253,7 @@ class TomatoClustering:
         widen_neighbors: bool = True,
     ) -> np.ndarray:
         if visualize:
-            self._require_plottable_columns()
+            _require_plottable_columns(self.x)
 
         vertexes = np.argsort(-self.density, kind="stable").tolist()
         n_neighbors = require_integer(
