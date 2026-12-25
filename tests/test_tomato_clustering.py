@@ -757,11 +757,14 @@ def test_faint_direction_beside_a_large_offset_keeps_the_relative_threshold() ->
     assert tomato._scale_threshold(0.2) == 0.2 * np.ptp(tomato.density)
 
 
-@pytest.mark.parametrize(("n_samples", "n_rates"), [(180, 53), (250, 69)])
-def test_wide_even_sweep_fits_without_errors(n_samples: int, n_rates: int) -> None:
+@pytest.mark.parametrize(
+    ("n_samples", "n_rates", "scale"), [(180, 53, 50.0), (250, 69, 3.0)]
+)
+def test_wide_even_sweep_fits_without_errors(
+    n_samples: int, n_rates: int, scale: float
+) -> None:
     phases = 2 * np.pi * np.arange(n_samples)[:, None] / n_samples
     waves = phases * np.arange(1, n_rates + 1)
-    scale = 50.0 if n_rates == 53 else 3.0
     tomato = TomatoClustering(scale * np.hstack([np.cos(waves), np.sin(waves)]))
 
     assert set(tomato.fit_predict()) == {0}
