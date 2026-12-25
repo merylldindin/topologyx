@@ -794,9 +794,12 @@ def test_overflowing_density_is_scaled_to_its_maximum() -> None:
     assert len(set(zip(y, tomato.fit_predict(n_clusters=3)))) == 3
 
 
-def test_undefined_estimate_is_replaced_by_the_scaled_one() -> None:
+@pytest.mark.parametrize("estimate_value", [np.nan, 0.0])
+def test_undefined_estimate_is_replaced_by_the_scaled_one(
+    estimate_value: float,
+) -> None:
     with patch("topologyx.clustering.kde") as estimate:
-        estimate.return_value.return_value = np.full(3, np.nan)
+        estimate.return_value.return_value = np.full(3, estimate_value)
         estimate.return_value.logpdf.return_value = 1000 + np.log([1.0, 0.25, 0.75])
 
         with pytest.warns(UserWarning, match="overflowed"):

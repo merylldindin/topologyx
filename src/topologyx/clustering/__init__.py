@@ -83,6 +83,18 @@ def _scale_estimate(kernel_density: kde, points: np.ndarray) -> np.ndarray:
     return np.exp(logarithms - np.max(logarithms))
 
 
+def _estimate_overflows(
+    kernel_density: kde, points: np.ndarray, density: np.ndarray
+) -> bool:
+    if not np.isfinite(density).all():
+        return True
+
+    if np.any(density):
+        return False
+
+    return np.max(kernel_density.logpdf(points.T)) > np.log(np.finfo(float).max)
+
+
 def _allow_underflow(density: np.ndarray) -> float:
     return len(density) * np.finfo(float).smallest_subnormal / np.max(density)
 
@@ -177,7 +189,7 @@ class TomatoClustering:
         kernel_density = kde(self.x.T)
         vector_density = kernel_density(np.vstack(([*self.x.T])))
 
-        if not np.isfinite(vector_density).all():
+        if _estimate_overflows(kernel_density, self.x, vector_density):
             vector_density = _scale_estimate(kernel_density, self.x)
             warnings.warn(
                 "the density overflowed and is scaled to a maximum of 1, "
