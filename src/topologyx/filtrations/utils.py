@@ -1,4 +1,5 @@
 from math import erf
+from operator import index as require_integer
 from typing import Any
 
 import gudhi
@@ -84,7 +85,9 @@ def build_persistence_landscape(
 def _integrate_gaussians(
     centers: np.ndarray, bounds: tuple[float, float], n_pixels: int, deviation: float
 ) -> np.ndarray:
-    edges = np.linspace(float(bounds[0]), float(bounds[1]), num=n_pixels + 1)
+    edges = np.linspace(
+        float(bounds[0]), float(bounds[1]), num=require_integer(n_pixels) + 1
+    )
     scaled = (edges - centers[:, None]) / (deviation * np.sqrt(2))
 
     return np.diff(np.vectorize(erf, otypes=[float])(scaled), axis=1) / 2

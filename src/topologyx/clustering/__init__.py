@@ -15,6 +15,13 @@ from topologyx.clustering.unionfind import UnionFind
 from topologyx.clustering.utils import plot_clusters, plot_density, plot_persistence
 from topologyx.trees import OwnedSimplexTree
 
+NEGLIGIBLE_SHARE = 1e-6
+
+
+def _require_plottable_columns(points: np.ndarray) -> None:
+    if points.shape[1] < 2:
+        raise ValueError("visualize needs data with at least two columns")
+
 
 class ClusterStructure(Enum):
     ANISOTROPY = "anisotropy"
@@ -76,6 +83,9 @@ class TomatoClustering:
         self.estimate_clusters()
 
     def estimate_density(self, n_bins: int = 100, visualize: bool = False) -> Any:
+        if visualize:
+            _require_plottable_columns(self.x_plan)
+
         kernel_density = kde(self.x.T)
         vector_density = kernel_density(np.vstack(([*self.x.T])))
 
@@ -85,6 +95,16 @@ class TomatoClustering:
         return vector_density
 
     def estimate_clusters(self, n_neighbors: int = 6, visualize: bool = False) -> None:
+        previous = vars(self).copy()
+
+        try:
+            self._replace_estimate(n_neighbors, visualize)
+        except BaseException:
+            vars(self).clear()
+            vars(self).update(previous)
+            raise
+
+    def _replace_estimate(self, n_neighbors: int, visualize: bool) -> None:
         self.kd_tree = KDTree(self.x, metric="euclidean")
         neighbors_by_row = self._list_neighbors(n_neighbors)
         self.n_neighbors = n_neighbors
@@ -202,6 +222,46 @@ class TomatoClustering:
 
         return set(peaks[:n_clusters]), n_neighbors
 
+    @np.errstate(under="ignore")
+    def _has_constant_density(self) -> bool:
+        if type(self).estimate_density is not TomatoClustering.estimate_density:
+            return False
+
+        n_samples, n_columns = self.x.shape
+
+        if n_samples <= n_columns + 1:
+            return False
+
+        peak = np.argmax(self.density)
+        points = self.x.astype(float)
+        scaled = np.linalg.solve(kde(self.x.T).cho_cov, (points - points[peak]).T).T
+        distances = np.linalg.norm(scaled, axis=1)
+        tolerance = NEGLIGIBLE_SHARE * distances.max()
+
+        if np.ptp(self.density) > tolerance * distances.max() * self.density[peak]:
+            return False
+
+        if np.ptp(np.linalg.norm(scaled - scaled.mean(axis=0), axis=1)) > tolerance:
+            return False
+
+        profile = np.sort(distances)
+
+        return all(
+            np.allclose(
+                np.sort(np.linalg.norm(scaled - point, axis=1)),
+                profile,
+                rtol=0,
+                atol=tolerance,
+            )
+            for point in scaled
+        )
+
+    def _scale_threshold(self, tau_ratio: float) -> float:
+        if tau_ratio > 0 and self._has_constant_density():
+            return np.inf
+
+        return tau_ratio * np.ptp(self.density)
+
     def fit_predict(
         self,
         n_clusters: int | None = None,
@@ -212,13 +272,16 @@ class TomatoClustering:
         tau_ratio: float = 0.2,
         widen_neighbors: bool = True,
     ) -> np.ndarray:
+        if visualize:
+            _require_plottable_columns(self.x)
+
         vertexes = np.argsort(-self.density, kind="stable").tolist()
         n_neighbors = require_integer(
             self.n_neighbors if n_neighbors is None else n_neighbors
         )
 
         if n_clusters is None:
-            threshold = tau_ratio * np.ptp(self.density) if tau is None else tau
+            threshold = self._scale_threshold(tau_ratio) if tau is None else tau
 
             def is_merged(_: int, prominence: float) -> bool:
                 return prominence < threshold
