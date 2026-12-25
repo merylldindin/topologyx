@@ -228,11 +228,13 @@ class TomatoClustering:
             return False
 
         peak = np.max(self.density)
-        offsets = self.x.astype(float) - self.x[np.argmax(self.density)]
+        points = self.x.astype(float)
+        offsets = points - points[np.argmax(self.density)]
         whitened = np.linalg.solve(kde(self.x.T).cho_cov, offsets.T)
         kernels = np.exp(-np.sum(whitened**2, axis=0) / 2)
-        neighbor_share = peak * kernels[offsets.any(axis=1)].sum() / kernels.sum()
-        tolerance = NEGLIGIBLE_SHARE * neighbor_share
+        is_copy = kernels >= 1 - NEGLIGIBLE_SHARE
+        neighbor_share = kernels[~is_copy].sum() / kernels.sum()
+        tolerance = NEGLIGIBLE_SHARE * neighbor_share * peak
 
         return bool(np.spacing(peak) <= tolerance and np.ptp(self.density) <= tolerance)
 
